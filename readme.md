@@ -1,5 +1,5 @@
-# ⚙️ Gia (58)
-### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
+# ⚙️ Gia
+### The Ultimate Cross-Platform Personal AI Assistant — By Aftab Alam
 
 
 A real-time voice AI that can hear, see, speak, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
@@ -8,16 +8,14 @@ A real-time voice AI that can hear, see, speak, and control your computer — on
 
 ## ✨ Overview
 
-Mark LVII gave the assistant work that carries on while you are not watching.
-**Gia makes it pick the right thing, look the part, and take the plugins
-built for the Academy as they are.**
+**Gia** runs background tasks while you are not watching, **picks the right tool**, **looks the part**, and **supports drop-in plugins** in `plugins/`.
 
 It **reaches for the right tool**. A bench of 110 real requests in seven languages,
 asked of the real Live model with the app's real prompt, found every place the
 assistant reached for the wrong tool — *"thanks, that's all"* shut it down, a
 greeting was saved as a fact about you, *"close Steam"* went to the game updater.
 Each cause was fixed where it lived: **90 % → 99–100 %**, and still 31 of 31 with
-28 Academy plugins installed beside it.
+28 plugins installed beside it.
 
 It **handles windows by name**. *"Minimise Spotify"*, *"put Chrome on the second
 monitor"*, *"snap this to the left"*, *"close everything except the browser"* act on
@@ -30,11 +28,9 @@ It **has a new face**. The HUD is one living screen: numbered panels wired to a 
 **Appearance** panel where the colour, background, motion, glow and every panel
 are yours to change, live.
 
-And it **runs the [Academy](https://whop.com/fatihmakes/products/fatihmakes-academy/)'s
-plugins unchanged** — the same file that runs in Torvis loads here, including **Face Lock**, which keeps the computer locked until it has
-seen you, with your own **PIN** as the way back in.
+And it **supports drop-in plugins** — drop a `.py` file into `plugins/` and it loads automatically, including **Face Lock**, which keeps the computer locked until it has seen you, with your own **PIN** as the way back in.
 
-**Nothing heavy is added.** Three small packages for the Academy plugins (`sgp4`,
+**Nothing heavy is added.** Three small packages for optional plugins (`sgp4`,
 `babel`, `av`); the face and hand models the camera plugins need ship in `models/`.
 
 ---
@@ -45,9 +41,9 @@ seen you, with your own **PIN** as the way back in.
 
 | Model: `gemini-3.1-flash-live-preview` | Right tool |
 |---|---|
-| Mark LVII, as members have it | 80 / 89 (90 %) |
+| Previous baseline | 80 / 89 (90 %) |
 | Gia, no plugins | 89 / 89 and 88 / 89 (two runs) |
-| Gia + 28 Academy plugins | core 88 / 89 · plugin requests 31 / 31 |
+| Gia + 28 plugins | core 88 / 89 · plugin requests 31 / 31 |
 
 The remaining single misses were right in every other run. What was wrong, and
 what it does now:
@@ -74,7 +70,7 @@ what it does now:
 
 Window actions used to be keyboard chords sent to whichever window had focus —
 which, while you talk to it, was often the assistant itself: *"minimise"* minimised
-JARVIS. The new `window_control` tool:
+Gia. The new `window_control` tool:
 
 * **minimise, maximise, restore, snap left / right, focus, move to another
   monitor** (next, previous or a number), and **list** — on the **named** app's own
@@ -126,20 +122,17 @@ calm / still), glow, panel glass, parallax, scanlines, the start-up build, and w
 panels show. Applied live and saved as `ui_look`. A new install starts with the Arc
 Core; a choice you already made is kept.
 
-### 🧩 Academy plugins run here unchanged
+### 🧩 Drop-in plugins
 
-> 🎓 **The plugins are not in this repository.** WhatsApp, Telegram, Gmail and
-> Calendar control, the screen agent, Face Lock, Gesture Control, Holo Desk, Planet
-> Watch and the rest are given to members of the
-> **[FatihMakes Academy](https://whop.com/fatihmakes/products/fatihmakes-academy/)**.
-> Drop their files into `plugins/` and they run as they are.
+> 🧩 **Custom plugins live in `plugins/`.** Drop any compatible `.py` plugin
+> (such as WhatsApp, Telegram, Gmail, Calendar, Face Lock, Gesture Control,
+> Holo Desk, or Planet Watch) into `plugins/` and it loads automatically.
 
-A plugin is written once and given to Academy members; the same file now loads in
-JARVIS. Instead of rewriting the plugins, JARVIS offers the modules they use —
+Drop a plugin file into `plugins/` and it loads in Gia automatically. Gia provides the shared modules plugins use —
 paths, sentences by key (`locales/`), cameras, input lock, a secret store, the
 installed-apps list, the user's region and language, MET Norway weather and more.
 
-* 28 of 29 plugins load; the one that does what JARVIS already does shows
+* 28 of 29 plugins load; the one that does what Gia already does shows
   **BUILT IN** instead of a failure.
 * A plugin missing a package names the one pip installs — `pip install
   opencv-python`, not `cv2`.
@@ -179,13 +172,13 @@ you.
 ### Core Features
 | Feature | Description |
 |---|---|
-| 🎯 The Right Tool | Measured on 110 real requests in 7 languages — 99–100 % reach the right tool, with or without 28 Academy plugins installed |
+| 🎯 The Right Tool | Measured on 110 real requests in 7 languages — 99–100 % reach the right tool, with or without 28 plugins installed |
 | 🪟 Windows by Name | Minimise, maximise, snap, focus, move to another monitor or turn down **one named app** — read back from the system, never the assistant's own windows |
 | 🔎 Apps by Their Real Names | Opening an app matches the programs actually installed, by meaning, in any language |
 | 🛰️ Living HUD | Numbered panels wired to the centre, a dock of round buttons, one pop-up at a time fitted to the window |
 | 🌀 Arc Core | A new centrepiece — bearing scale, turning rings, CPU and memory arcs, radar sweep, a voice line that follows the real audio |
 | 🎨 Appearance Panel | Centre, colour, background, motion, glow, glass, parallax, scanlines and which panels show — applied live |
-| 🧩 Academy Plugins, Unchanged | The plugin file that runs in Torvis loads here as it is — plugins come with the [FatihMakes Academy](https://whop.com/fatihmakes/products/fatihmakes-academy/) |
+| 🧩 Drop-in Plugins | Drop any compatible `.py` file into `plugins/` and Gia loads it automatically |
 | 🔒 Face Lock & PIN | A plugin can lock the computer until it has seen you; your own PIN, kept only as a hash, unlocks it another way |
 | 🌦️ Real Weather | Numbers from MET Norway for any place, instead of a search page |
 | 🧵 Background Tasks | Long work runs beside the conversation — checkpointed every step, resumed after a restart, stopped, finished early or re-steered by voice |
@@ -208,12 +201,12 @@ you.
 | 🚀 Faster Live Engine | Runs on **Gemini 3.1 Flash Live** — roughly 2× faster time-to-first-word than the previous model |
 | 🧩 Self-Describing Skills | Every bundled skill declares its own `TOOL` dict + handler and is auto-discovered at launch — adding one is a single file |
 | 🧠 Recallable Memory | No size limit and nothing silently forgotten — the prompt carries what fits, the rest is looked up on demand from a local search |
-| 👁️ Memory Panel | See every fact JARVIS has stored about you, when it learned it, and delete any of it in one click |
+| 👁️ Memory Panel | See every fact Gia has stored about you, when it learned it, and delete any of it in one click |
 | ↩️ Undo | Take back what the assistant did — files it moved, renamed, created or wrote, and settings it changed |
 | ⚠️ Real Confirmation | Shutdown, restart and WiFi wait for a button **you** press — the model cannot confirm its own irreversible actions |
 | 🎧 Audio Device Picker | Choose the microphone and speakers by name, filtered to the short list your OS shows — and measured, so every entry actually works |
 | 🔗 Session Continuity | A dropped connection, a voice change or a device change no longer wipes the conversation |
-| 🧩 Plugin System | Drop a single `.py` file into `plugins/` — JARVIS learns a new skill on next launch |
+| 🧩 Plugin System | Drop a single `.py` file into `plugins/` — Gia learns a new skill on next launch |
 | 📺 Video on the HUD | Plays YouTube, a local file or any video URL **where the avatar sits** — starts muted, sound on request |
 | 🪜 Model Ladder | Every Gemini model the key can reach, in one measured order — a quota, a timeout, an outage or a retired model steps to the next rung instead of failing |
 | 🔌 Choose Your Engine | Gemini Live, or your own STT + LLM + TTS — picked in the UI, no file editing |
@@ -225,7 +218,7 @@ you.
 | 🧮 Tool Budget | A small model is given the tools that matter instead of all 45 — core-first, by count and by size |
 | 🎙️ Real-time Voice | Ultra-low latency conversation in any language via Gemini Live API |
 | 🎨 Live Theming | Recolour the entire HUD from a hue wheel or hex — the avatar retints with it |
-| 〰️ Reactive HUD | Waveform pulses to real audio — your mic while listening, JARVIS while speaking |
+| 〰️ Reactive HUD | Waveform pulses to real audio — your mic while listening, Gia while speaking |
 | 🎙️ Voice Picker | Choose from 5 native Gemini voices and switch live from the UI — no restart |
 | ♾️ Unlimited Sessions | Sliding-window context compression — one conversation can last for hours |
 | 🖥️ System Control | Launch apps, adjust volume/brightness, WiFi, shortcuts, power — all by voice |
@@ -261,7 +254,7 @@ you.
 
 ---
 
-## 📦 Previously, in Mark LVII
+## 📦 Background Tasks & Routines
 
 No new dependency. Everything below is built from what the app already had: the
 Gemini ladder, the DuckDuckGo search the web tool already used, and PyQt.
@@ -270,7 +263,7 @@ Gemini ladder, the DuckDuckGo search the web tool already used, and PyQt.
 
 A voice assistant is bad at long work for one reason: the conversation is the only
 place anything happens, and a conversation cannot sit on one question for ten
-minutes. Mark LVII gives long work its own place.
+minutes. Gia gives long work its own place.
 
 *"Research the best budget 3D printers for ten minutes"* — the assistant says in one
 sentence that it has started, and you carry on talking. *"Tonight at 02:00, compare
@@ -396,7 +389,7 @@ reach them.
 
 ---
 
-## 📦 Previously, in Mark LVI
+## 📦 Local & Custom Engines
 
 **Nothing new is installed by default.** Talking to a model — local or hosted — uses `httpx`, which already ships with `google-genai`. The system's own voices need no Python package at all. Local speech recognition (`faster-whisper`) and the neural voice (`piper-tts`) are one-click installs from inside the panel, and are deliberately absent from `requirements.txt`: a fresh clone that only ever uses Gemini should not download several hundred megabytes for a feature it will not open.
 
@@ -552,7 +545,7 @@ The evidence is real work, not a longer sentence. Opening an application watches
 
 > The shape came from `whatsapp_call.py` and `whatsapp_guard.py`, which reached it by hand after a real message was reported as sent when nothing had gone. The comment there is the whole argument: *"A tool that reports only its successes is an invitation to invent the rest."*
 
-### 🚪 "Close the app" closed JARVIS
+### 🚪 "Close the app" closed Gia
 
 The old close was two lines with no target:
 
@@ -597,13 +590,13 @@ They are gone, and what replaced them is better than a translation: the rules no
 
 Wayland — the default session on Ubuntu 22.04 and later, on Fedora, and on current GNOME and KDE — does not let one program type, click, capture the screen or raise another program's window. That was the security hole it was designed to close. macOS refuses the same things until Accessibility and Screen Recording are granted. And on both, **the calls report success and have no effect**, which is the worst possible failure: the assistant says it clicked, and nothing moved.
 
-None of that is fixable from inside the app. What was fixable is the silence. The session is detected at startup, the user is told once in the activity log, and — the half that matters — the **model is told**, so JARVIS says "this session does not permit me to drive the screen" instead of narrating a click that never happened. Voice, memory, files, the web and opening applications are unaffected, and are not mentioned.
+None of that is fixable from inside the app. What was fixable is the silence. The session is detected at startup, the user is told once in the activity log, and — the half that matters — the **model is told**, so Gia says "this session does not permit me to drive the screen" instead of narrating a click that never happened. Voice, memory, files, the web and opening applications are unaffected, and are not mentioned.
 
 ### 🎧 The audio panel can prove it hears you
 
 Every automated probe in `core/audio_devices.py` runs on silence, which is what lets it run at startup without anyone noticing. It also means a muted microphone, a level slider at zero and a privacy shutter all pass every test and deliver a flat line. Only a person speaking can settle that.
 
-⚙ → **🎧 AUDIO DEVICES** now has a **TEST** button beside each device: the microphone shows a live meter while you speak and reports the peak it heard, the speakers play a tone. It replaces a loose `ses_testi.py` in the project root that nobody would ever have found — the moment somebody needs this is the moment they have already opened this panel wondering why JARVIS cannot hear them.
+⚙ → **🎧 AUDIO DEVICES** now has a **TEST** button beside each device: the microphone shows a live meter while you speak and reports the peak it heard, the speakers play a tone. It replaces a loose `ses_testi.py` in the project root that nobody would ever have found — the moment somebody needs this is the moment they have already opened this panel wondering why Gia cannot hear them.
 
 There is also an **output volume slider**, and it belongs to the device chosen two lines above it rather than to the system default. Somebody puts the assistant on their speakers and keeps everything else in their headphones; a slider labelled with one device that moves the other is worse than no slider.
 
@@ -642,7 +635,7 @@ door stayed:
   the page says `NO ENC` on its own badge rather than pretending otherwise.
 
 **And Windows was blocking it, per executable, invisibly.** This produced the
-strangest report of the release: the dashboard worked when JARVIS was started
+strangest report of the release: the dashboard worked when Gia was started
 from an editor and did not work when started from its own desktop shortcut —
 same machine, same network, same code.
 
@@ -718,7 +711,7 @@ Nothing is removed to get there. And `tier` — the per-file override that decid
 
 ---
 
-## 📦 Previously, in Mark LV
+## 📦 Media & Safety
 
 One new dependency for the whole release — `yt-dlp`, and only to turn a YouTube page into something Qt can play.
 
@@ -727,9 +720,9 @@ One new dependency for the whole release — `yt-dlp`, and only to turn a YouTub
 #### 📺 Video where the face is
 The HUD already had a surface that takes the centre of the screen and gives it back: the camera. Video shares that same stack, so the avatar, the live camera and a video can never be on screen at once — and a video always lands exactly where you are already looking.
 
-It accepts **a local file, a direct media URL, a YouTube link, or just a description** ("play the new Dune trailer") and searches for it. It **starts muted every time**, because a soundtrack talking over the assistant is the one way this feature could make JARVIS worse rather than better. You turn the sound on by asking, or from the button in the video header.
+It accepts **a local file, a direct media URL, a YouTube link, or just a description** ("play the new Dune trailer") and searches for it. It **starts muted every time**, because a soundtrack talking over the assistant is the one way this feature could make Gia worse rather than better. You turn the sound on by asking, or from the button in the video header.
 
-**It answers before it opens.** Resolving what to play takes seconds nothing can remove — measured at 2.0s for a link and 3.3s for a spoken phrase, plus buffering. Restricting yt-dlp to a lighter client was tried and made it worse: the fast clients came back with zero usable formats. So the seconds stay, and what changed is where you spend them — listening to JARVIS say it is coming, instead of watching nothing happen. Say "stop" during those seconds and the video is cancelled before it ever reaches the screen.
+**It answers before it opens.** Resolving what to play takes seconds nothing can remove — measured at 2.0s for a link and 3.3s for a spoken phrase, plus buffering. Restricting yt-dlp to a lighter client was tried and made it worse: the fast clients came back with zero usable formats. So the seconds stay, and what changed is where you spend them — listening to Gia say it is coming, instead of watching nothing happen. Say "stop" during those seconds and the video is cancelled before it ever reaches the screen.
 
 #### 🔀 Two streams, one picture
 The first version asked YouTube for a format carrying both picture and sound and got *"Requested format is not available"*. That was not a bad selector; it was a wrong assumption. Checked against three videos — including the oldest upload on the site — **every one offered zero combined formats.** Picture and sound are separate streams now.
@@ -737,7 +730,7 @@ The first version asked YouTube for a format carrying both picture and sound and
 So there are two players running together, with a timer that corrects any drift over 300 ms. And the audio track is chosen on **language first, bitrate second** — because YouTube auto-dubs a great many videos and ships every dub at the *same* bitrate as the original: measured on one video, English at 129.483 and Arabic, Bangla, German, Spanish, French, Hindi and Indonesian all at 129.482. Sorting on bitrate alone came down to a thousandth of a kilobit, so the same video would play in Arabic one time and English the next for no reason you could see. It now reads YouTube's own original-track marker first.
 
 #### 🔇 It stopped hearing the film
-The microphone is open while a video plays, so the moment you turn the sound on, JARVIS starts answering the film. The mic now mutes itself when the video's sound goes on and unmutes when it goes off — and it says so in the activity log rather than going deaf silently.
+The microphone is open while a video plays, so the moment you turn the sound on, Gia starts answering the film. The mic now mutes itself when the video's sound goes on and unmutes when it goes off — and it says so in the activity log rather than going deaf silently.
 
 #### 🎛 Two drawers instead of one
 ⚙ **SETUP** holds the things you set once — remote control, desktop shortcut, auto-start and customisation. 🎛 **CONTROLS** holds the switches you flick daily — fullscreen, morning brief, wake word, sleep, push-to-talk, HUD style. Only one is open at a time, and each sits under its own header button.
@@ -778,7 +771,7 @@ That middle row is where the time was going. Only quota and 404 used to be coole
 #### 🧩 Everything bundled drives the computer
 The bundled skill list had grown to seventeen, and some of it was nobody's business but its author's. **Not everyone updates games; everyone opens applications.**
 
-Mark LV trims it to **twelve**, and every one of them does the same kind of thing: drive this machine. Applications, the browser, files, the desktop, the screen, the clock, the weather, the display. The rule is written into the project tree, so the next skill lands in the right folder without anyone having to ask.
+Gia keeps the bundled skill list focused at **twelve**, and every one of them does the same kind of thing: drive this machine. Applications, the browser, files, the desktop, the screen, the clock, the weather, the display. The rule is written into the project tree, so the next skill lands in the right folder without anyone having to ask.
 
 This is not only tidiness. Every bundled skill is declared to the model on **every** connection, whether you ever use it or not. The declarations sent at startup dropped from **16,827 characters to 12,907** — roughly a thousand tokens off every session, and five fewer wrong tools for the model to reach for.
 
@@ -791,7 +784,7 @@ This is not only tidiness. Every bundled skill is declared to the model on **eve
 * Videos played in a **random language**, because YouTube's auto-dubs carry the same bitrate as the original track.
 * The settings drawer **stuttered on first open** — a 2.1-second `openwakeword` import on the UI thread, not the button count it looked like.
 * The settings drawer opened **underneath the video**, because `QVideoWidget` creates a native window.
-* JARVIS **answered the video's soundtrack.** The microphone now follows the video's sound.
+* Gia **answered the video's soundtrack.** The microphone now follows the video's sound.
 * Qt's multimedia backend printed an ffmpeg banner to the console on every play, containing the **signed streaming URL with the viewer's IP address in it**. Silenced at startup.
 * **Every launch paid 201 ms for a plugin nobody had asked to use.** Discovery executes every file in `plugins/`, and `youtube_video` imported `requests` and `youtube_transcript_api` at module scope. Deferring one of them would have saved nothing — the transcript library imports `requests` itself. Both are now checked with `find_spec`, which answers "is it installed?" without executing anything, and loaded on first use: **plugin discovery 211 ms → 39 ms**.
 * A plugin that needed a file from a **newer Mark** was rejected with *"pip install core"*. The loader could not tell this project's own packages from a third-party one, so it told people to install a same-named stranger from an index — wrong, and a supply-chain hazard dressed up as a fix. First-party names now say the app is behind the plugin and that there is nothing to install.
@@ -822,7 +815,7 @@ The part that is easy to get wrong: **a model cannot look something up if it doe
 
 ### ↩️ Undo — it can take back what it did
 
-JARVIS moves files, renames them, writes to them and changes your settings. None of that had a way back; if it misheard you, the only remedy was to fix it by hand.
+Gia moves files, renames them, writes to them and changes your settings. None of that had a way back; if it misheard you, the only remedy was to fix it by hand.
 
 Say **"undo"** — in any language — and it reverses its own last action:
 
@@ -852,13 +845,13 @@ if action in _DANGEROUS_ACTIONS:            # {"restart", "shutdown"}
 
 `confirmed` is a **tool parameter, which means the model fills it in.** Nothing stopped it sending `confirmed=yes` on the first call and nothing checked that a human was ever involved. It was a convention, not a gate. And its coverage was two actions — so `toggle_wifi`, which cuts the assistant's own connection to the Live API and therefore *cannot be asked to undo itself*, went through with no gate at all.
 
-The token is now issued by the interface. Shutdown, restart and WiFi put a banner on the HUD and **return immediately**; the action runs only if you press CONFIRM. Nothing blocks — JARVIS keeps talking while the banner is up — so this is **cheaper than the old gate**, which burned two tool round trips on every power command.
+The token is now issued by the interface. Shutdown, restart and WiFi put a banner on the HUD and **return immediately**; the action runs only if you press CONFIRM. Nothing blocks — Gia keeps talking while the banner is up — so this is **cheaper than the old gate**, which burned two tool round trips on every power command.
 
 > The split between the two mechanisms is about reversibility, not about how alarming a word sounds. Anything undoable is done at once; only the genuinely irreversible asks. An assistant that checks with you before turning the volume down is one you stop talking to.
 
 ### 🎧 It finally asks which microphone
 
-Both audio streams opened with no device argument at all, so they always took whatever the OS called "default" — and on Windows that *moves on its own* the moment you plug a headset in. "JARVIS can't hear me" almost always meant "JARVIS is listening to the webcam".
+Both audio streams opened with no device argument at all, so they always took whatever the OS called "default" — and on Windows that *moves on its own* the moment you plug a headset in. "Gia can't hear me" almost always meant "Gia is listening to the webcam".
 
 ⚙ → **🎧 AUDIO DEVICES** lets you pick the microphone and the speakers by name. Two things matter more than the dropdown:
 
@@ -897,9 +890,9 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 
 ---
 
-## 🗺️ Mark Roadmap
+## 🗺️ Gia Roadmap
 
-| Mark | Focus |
+| Release | Focus |
 |---|---|
 | **XLIX** | Auto-start · clipboard intelligence · assistant customization |
 | **L** | Session memory · background monitoring · proactive 2.0 · instant vision |
@@ -909,9 +902,9 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 | **LIV** | Holographic avatar · viseme lip-sync · facial acting · face-as-status · push-to-talk · self-echo guard · runtime self-knowledge & limits |
 | **LV** | Video on the HUD · model ladder with measured fallback · split settings drawers · trimmed bundled skill list |
 | **LVI** | Choose your engine · local & third-party models · Whisper + Piper in ~50 languages · language-following voice · ElevenLabs · tool budget for small models · verified outcomes instead of claimed ones · close an app by name · untrusted-content boundary · platform honesty on Wayland and macOS · hardened phone dashboard |
-| *shared* | The last five above also shipped to LIII, LIV and LV at the same time — moving up a Mark never loses them |
+| *shared* | The last five above also shipped to LIII, LIV and LV at the same time — moving up a release never loses them |
 | **LVII** | Background tasks · agents as files · deep research with quotes checked in code · one routine engine for briefing, check-ins, news watch and reminders · quiet hours · command-center HUD · 3-D reactor core · re-measured model ladder |
-| **LVIII** | The right tool, measured (90 % → 99–100 %) · windows by the app's name · apps by their real names · living HUD with the Arc Core · Appearance panel · Academy plugins run unchanged · Face Lock with a PIN · real weather numbers |
+| **LVIII** | The right tool, measured (90 % → 99–100 %) · windows by the app's name · apps by their real names · living HUD with the Arc Core · Appearance panel · Drop-in plugins · Face Lock with a PIN · real weather numbers |
 | **LIX+** | MCP tools · an approval policy for actions · event-driven proactivity · a knowledge folder · conversation history · interrupt by voice |
 
 ---
@@ -919,8 +912,8 @@ It is held in memory only, deliberately: writing it to disk would make a fresh l
 ## ⚡ Quick Start
 
 ```bash
-git clone https://github.com/FatihMakes/Mark-LVIII.git
-cd Mark-LVIII
+git clone https://github.com/aftabalam999/GIA.git
+cd GIA
 python setup.py        # installs deps for YOUR OS + the browser automation engine
 python main.py
 ```
@@ -936,7 +929,7 @@ python main.py
 | Requirement | Details |
 | --- | --- |
 | **OS** | Windows 10/11, macOS, or Linux |
-| **Linux display server** | Everything works on **X11**. On **Wayland** — the default on Ubuntu 22.04+, Fedora and current GNOME/KDE — the system does not permit any program to type, click, capture the screen or raise another window, so those features are unavailable and JARVIS says so at startup instead of pretending. Voice, memory, files, the web and opening applications are unaffected. Log out and pick an Xorg session to get the rest |
+| **Linux display server** | Everything works on **X11**. On **Wayland** — the default on Ubuntu 22.04+, Fedora and current GNOME/KDE — the system does not permit any program to type, click, capture the screen or raise another window, so those features are unavailable and Gia says so at startup instead of pretending. Voice, memory, files, the web and opening applications are unaffected. Log out and pick an Xorg session to get the rest |
 | **macOS permissions** | Accessibility (to type and click) and Screen Recording (to see the screen), both under System Settings → Privacy & Security. Until granted, those actions silently do nothing — the OS reports success either way |
 | **Python** | 3.11, 3.12 or 3.13 |
 | **Microphone** | Required for voice interaction (and for the "Hey Jarvis" wake word) |
@@ -945,7 +938,7 @@ python main.py
 | **GPU** | **Not required, anywhere.** The avatar and HUD video are rendered in software; local speech recognition and the neural voice both run on the CPU by default |
 | **YouTube on the HUD** | `yt-dlp`, installed by `setup.py`. Without it, local files and direct URLs still play and YouTube links open in the browser with an explanation |
 | **Webcam** *(optional)* | Only for the camera plugins (Face Lock, Gesture Control, Holo Desk). Their models ship in `models/`; nothing is downloaded |
-| **Academy plugins** | `sgp4`, `babel` and `av` are installed with everything else. The Push-up counter's body tracking needs `pip install mediapipe` (about 50 MB), which is not installed by default |
+| **Plugin extras** | `sgp4`, `babel` and `av` are installed with everything else. The Push-up counter's body tracking needs `pip install mediapipe` (about 50 MB), which is not installed by default |
 | **Wake word** *(optional)* | One-click download from ⚙ → WAKE WORD (`openwakeword`, a few MB, fully local) |
 | **A different engine** *(optional)* | Nothing extra. ⚙ → ENGINE & PROVIDERS talks to any local or hosted model over HTTP using a library the app already has |
 | **Local speech recognition** *(optional)* | `faster-whisper`, installed from the same panel. **CPU is the default** — a GPU is an option, never a requirement |
@@ -956,7 +949,7 @@ python main.py
 ## 🗂️ Project Structure
 
 ```
-Gia/
+GIA/
 ├── main.py                   # Core loop — Gemini Live session, audio I/O, viseme extraction, tool dispatch
 ├── ui.py                     # JarvisUI — what main.py builds and plugins receive as `player`;
 │                             #   re-exports every name the old single-file ui.py defined
@@ -999,12 +992,8 @@ Gia/
 │   └── _template.py          # Copy this to write a new skill — one file, drop in, done
 │                             #   A file starting with _ is a shared driver, not a skill:
 │                             #   the loader skips it, and the skills beside it import it.
-│                             #   The plugins themselves — WhatsApp, Telegram, Gmail,
-│                             #   Calendar, Screen agent, Face Lock, Gesture Control,
-│                             #   Holo Desk, Planet Watch and more — are not in this
-│                             #   repository: they are given to FatihMakes Academy
-│                             #   members (link in "Academy plugins" above). Drop
-│                             #   their files in here and they run unchanged.
+│                             #   Drop your own or third-party `.py` plugins here
+│                             #   and they load automatically at startup.
 ├── actions/                  # Bundled skills — each self-describes via a TOOL dict + handler
 │                             #   Everything here drives the COMPUTER, which is what decides
 │                             #   whether a new skill belongs in this folder at all.
@@ -1078,7 +1067,7 @@ Gia/
 │   ├── cameras.py            # Which cameras this computer has, by name, and the one you chose
 │   ├── qt/                   # One Qt binding for the app and every plugin (PyQt6 first)
 │   └── …                     # paths, i18n, language, region, secretstore and the other modules
-│                             #   Academy plugins import — so they run here unchanged
+│                             #   plugins import — so they load cleanly
 ├── locales/                  # Sentences by key, and language names in every language
 ├── models/                   # What the camera plugins see with — OpenCV Model Zoo, unchanged
 │   ├── face/                 # YuNet face detection + SFace face recognition (Face Lock)
@@ -1103,7 +1092,7 @@ Gia/
 
 ## 🔒 Your Data
 
-Everything stays on your machine. There is no MARK server, no telemetry and no account.
+Everything stays on your machine. There is no external server, no telemetry and no account.
 
 | What | Where | Notes |
 |---|---|---|
@@ -1120,7 +1109,7 @@ All of them are listed in `.gitignore`, so a fork or a pull request cannot leak 
 
 Your voice is streamed to Google's Gemini Live API while a session is open; that is the one thing that leaves your computer, and it stops when you mute or close the app.
 
-**Mark LVI changes what that sentence can say about you.** Choose a local engine — Whisper on your CPU, a model served by Ollama or LM Studio, your system's own voice — and nothing leaves the machine at all: no audio, no transcript, no key, no account. Choose a hosted provider instead and your audio and text go to that vendor rather than to Google. The panel says which is which, and the assistant never quietly switches between them.
+**Local engines change what that sentence can say about you.** Choose a local engine — Whisper on your CPU, a model served by Ollama or LM Studio, your system's own voice — and nothing leaves the machine at all: no audio, no transcript, no key, no account. Choose a hosted provider instead and your audio and text go to that vendor rather than to Google. The panel says which is which, and the assistant never quietly switches between them.
 
 ---
 
@@ -1133,10 +1122,9 @@ Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licens
 
 ## 👤 Connect with the Creator
 
-Engineered by a developer building a real-world JARVIS-style assistant.
-⭐ **Star the repository to support the journey to Mark 100.**
+Engineered by **Aftab Alam** — building a real-world personal AI assistant.
+⭐ **Star the repository to support Gia.**
 
 | Platform | Link |
 | --- | --- |
-| YouTube | [@FatihMakes](https://www.youtube.com/@FatihMakes) |
-| Instagram | [@fatihmakes](https://www.instagram.com/fatihmakes) |
+| GitHub | [aftabalam999/GIA](https://github.com/aftabalam999/GIA) |
