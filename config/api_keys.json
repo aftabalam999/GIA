@@ -1,0 +1,43 @@
+{
+    "os_system": "mac",
+    "local_only": false,
+    "gemini_api_key": "",
+    "push_to_talk_enabled": true,
+    "ui_color": "#00d4ff",
+    "hud_style": "core",
+    "ui_look": {
+        "panels": "hud",
+        "motion": "full",
+        "backdrop": "stars",
+        "glow": 100,
+        "glass": 44,
+        "parallax": true,
+        "scanlines": true,
+        "boot": true,
+        "modules": {
+            "systems": true,
+            "windows": true,
+            "network": true,
+            "status": true,
+            "tasks": true
+        }
+    },
+    "camera_index": 0,
+    "providers": {
+        "creds": {
+            "openai_compat@vllm": {
+                "base_url": "http://127.0.0.1:8000/v1",
+                "model": "Qwen/Qwen3-VL-4B-Instruct-FP8",
+                "max_tools": "14",
+                "max_tool_chars": "12000",
+                "catalog": "vllm",
+                "api_key": "",
+                "vision": ""
+            }
+        }
+    },
+    "assistant_name": "Gia",
+    "user_name": "Aftab",
+    "input_device": "MacBook Pro Microphone",
+    "output_device": ""
+}

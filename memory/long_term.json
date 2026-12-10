@@ -1,0 +1,28 @@
+{
+  "identity": {
+    "language_preference": {
+      "value": "Hindi and English only",
+      "updated": "2026-12-10"
+    }
+  },
+  "preferences": {
+    "vs_code_app_name": {
+      "value": "code",
+      "updated": "2026-12-10"
+    }
+  },
+  "projects": {},
+  "relationships": {},
+  "wishes": {},
+  "notes": {
+    "os_observation": {
+      "value": "User observed that some features act differently or are not present on macOS compared to Windows.",
+      "updated": "2026-12-10"
+    },
+    "creator_name_mark_lviii": {
+      "value": "Jasin",
+      "updated": "2026-12-10"
+    }
+  },
+  "sessions": []
+}
