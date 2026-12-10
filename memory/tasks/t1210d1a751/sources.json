@@ -1,0 +1,135 @@
+{
+ "https://leopard-adc.pepas.com/documentation/Carbon/Reference/CGWindow_Reference/Reference/Functions.html": {
+  "n": 1,
+  "url": "https://leopard-adc.pepas.com/documentation/Carbon/Reference/CGWindow_Reference/Reference/Functions.html",
+  "title": "Quartz Window Services Reference: Functions",
+  "read": true,
+  "page": "71c73cb3876b6ef1.txt"
+ },
+ "https://learn.microsoft.com/en-us/dotnet/api/screencapturekit.scwindow?view=net-maccatalyst-27.0-10.0": {
+  "n": 2,
+  "url": "https://learn.microsoft.com/en-us/dotnet/api/screencapturekit.scwindow?view=net-maccatalyst-27.0-10.0",
+  "title": "SCWindow Class (ScreenCaptureKit) | Microsoft Learn",
+  "read": true,
+  "page": "c87220424ad94356.txt"
+ },
+ "https://developer.apple.com/documentation/appkit/nsrunningapplication": {
+  "n": 3,
+  "url": "https://developer.apple.com/documentation/appkit/nsrunningapplication",
+  "title": "NSRunningApplication | Apple Developer Documentation",
+  "read": false,
+  "page": ""
+ },
+ "https://learn.microsoft.com/en-us/dotnet/api/appkit.nsworkspace.runningapplications?view=net-macos-27.0-10.0": {
+  "n": 4,
+  "url": "https://learn.microsoft.com/en-us/dotnet/api/appkit.nsworkspace.runningapplications?view=net-macos-27.0-10.0",
+  "title": "NSWorkspace.RunningApplications Property (AppKit) | Microsoft Learn",
+  "read": true,
+  "page": "4e1f5ac5f9a0e6df.txt"
+ },
+ "https://leopard-adc.pepas.com/documentation/Accessibility/Reference/AccessibilityLowlevel/AXUIElement_h/CompositePage.html": {
+  "n": 5,
+  "url": "https://leopard-adc.pepas.com/documentation/Accessibility/Reference/AccessibilityLowlevel/AXUIElement_h/CompositePage.html",
+  "title": "AXUIElement.h",
+  "read": true,
+  "page": "2b8e00aacd847159.txt"
+ },
+ "https://blog.csdn.net/weixin_39856269/article/details/110011059": {
+  "n": 6,
+  "url": "https://blog.csdn.net/weixin_39856269/article/details/110011059",
+  "title": "python工作区_如何在Mac上的Python中列出所有工作区中的所有窗口？",
+  "read": false,
+  "page": ""
+ },
+ "https://developer.apple.com/documentation/coregraphics/optional-window-list-keys": {
+  "n": 7,
+  "url": "https://developer.apple.com/documentation/coregraphics/optional-window-list-keys",
+  "title": "Optional Window List Keys | Apple Developer Documentation",
+  "read": false,
+  "page": ""
+ },
+ "https://developer.apple.com/forums/verify-human/verify.html?next=/forums/thread/126860": {
+  "n": 8,
+  "url": "https://developer.apple.com/forums/verify-human/verify.html?next=/forums/thread/126860",
+  "title": "Security Verification",
+  "read": true,
+  "page": "78858b440989e954.txt"
+ },
+ "https://developer.apple.com/forums/thread/126860": {
+  "n": 8,
+  "url": "https://developer.apple.com/forums/verify-human/verify.html?next=/forums/thread/126860",
+  "title": "Security Verification",
+  "read": true,
+  "page": "78858b440989e954.txt"
+ },
+ "https://developer.apple.com/documentation/applicationservices/1459374-axuielementcreateapplication": {
+  "n": 9,
+  "url": "https://developer.apple.com/documentation/applicationservices/1459374-axuielementcreateapplication",
+  "title": "Apple Developer Documentation",
+  "read": false,
+  "page": ""
+ },
+ "https://developer.apple.com/documentation/appkit/nsworkspace": {
+  "n": 10,
+  "url": "https://developer.apple.com/documentation/appkit/nsworkspace",
+  "title": "Apple Developer Documentation",
+  "read": false,
+  "page": ""
+ },
+ "https://developer.apple.com/documentation/applicationservices/1462085-axuielementcopyattributevalue": {
+  "n": 11,
+  "url": "https://developer.apple.com/documentation/applicationservices/1462085-axuielementcopyattributevalue",
+  "title": "Apple Developer Documentation",
+  "read": false,
+  "page": ""
+ },
+ "https://pywinctl.readthedocs.io/en/latest/index.html": {
+  "n": 12,
+  "url": "https://pywinctl.readthedocs.io/en/latest/index.html",
+  "title": "PyWinCtl — PyWinCtl latest documentation",
+  "read": true,
+  "page": "7854c17e6c3d8b67.txt"
+ },
+ "https://github.com/asweigart/PyGetWindow/issues/10": {
+  "n": 13,
+  "url": "https://github.com/asweigart/PyGetWindow/issues/10",
+  "title": "MacOS implementation · Issue #10 · asweigart/PyGetWindow",
+  "read": false,
+  "page": ""
+ },
+ "https://pypi.org/project/PyGetWindow": {
+  "n": 14,
+  "url": "https://pypi.org/project/PyGetWindow/",
+  "title": "Client Challenge",
+  "read": true,
+  "page": "049a184682589755.txt"
+ },
+ "https://pygetwindow.readthedocs.io/en/latest": {
+  "n": 15,
+  "url": "https://pygetwindow.readthedocs.io/en/latest/",
+  "title": "PyGetWindow — PyGetWindow  documentation",
+  "read": true,
+  "page": "4e17b8e7757c11c0.txt"
+ },
+ "https://www.ryanthomson.net/articles/screen-recording-permissions-catalina-mess": {
+  "n": 16,
+  "url": "https://www.ryanthomson.net/articles/screen-recording-permissions-catalina-mess/",
+  "title": "Screen Recording Permissions in Catalina are a Mess",
+  "read": true,
+  "page": "d2a0d4df6224aa1e.txt"
+ },
+ "https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions": {
+  "n": 17,
+  "url": "https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions",
+  "title": "AXIsProcessTrustedWithOptions(_:) | Apple Developer Documentation",
+  "read": false,
+  "page": ""
+ },
+ "https://stackoverflow.com/questions/57957198/how-to-trigger-screen-recording-permission-system-modal-dialog-on-macos-catalina": {
+  "n": 18,
+  "url": "https://stackoverflow.com/questions/57957198/how-to-trigger-screen-recording-permission-system-modal-dialog-on-macos-catalina",
+  "title": "How to trigger screen recording permission system modal dialog on macOS Catalina",
+  "read": false,
+  "page": ""
+ }
+}

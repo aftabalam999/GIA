@@ -1,0 +1,313 @@
+Note
+Access to this page requires authorization. You can try signing in or changing directories .
+Access to this page requires authorization. You can try changing directories .
+
+## SCWindow Class
+
+## Definition
+Important
+Some information relates to prerelease product that may be substantially modified before itâs released. Microsoft makes no warranties, express or implied, with respect to the information provided here.
+[Foundation.Register("SCWindow", true)]
+public class SCWindow : Foundation.NSObject
+[<Foundation.Register("SCWindow", true)>]
+type SCWindow = class
+    inherit NSObject
+
+## Constructors
+Name
+Description
+SCWindow(NativeHandle)
+A constructor used when creating managed representations of unmanaged objects. Called by the runtime.
+A constructor used when creating managed representations of unmanaged objects. Called by the runtime.
+SCWindow(NSObjectFlag)
+Constructor to call on derived classes to skip initialization and merely allocate the object.
+Constructor to call on derived classes to skip initialization and merely allocate the object.
+
+## Properties
+Name
+Description
+AccessibilityAttributedUserInputLabels
+(Inherited from NSObject )
+AccessibilityRespondsToUserInteraction
+(Inherited from NSObject )
+AccessibilityTextualContext
+(Inherited from NSObject )
+AccessibilityUserInputLabels
+(Inherited from NSObject )
+Active
+Class
+(Inherited from NSObject )
+ClassHandle
+The Objective-C class handle for this class.
+The Objective-C class handle for this class.
+DebugDescription
+(Inherited from NSObject )
+Description
+(Inherited from NSObject )
+ExposedBindings
+(Inherited from NSObject )
+Frame
+Handle
+Handle (pointer) to the unmanaged object representation. (Inherited from NSObject )
+Handle (pointer) to the unmanaged object representation.
+IsDirectBinding
+Gets or sets a value indicating whether this instance uses direct Objective-C binding. (Inherited from NSObject )
+Gets or sets a value indicating whether this instance uses direct Objective-C binding.
+IsProxy
+(Inherited from NSObject )
+OnScreen
+OwningApplication
+RetainCount
+(Inherited from NSObject )
+Self
+(Inherited from NSObject )
+Superclass
+(Inherited from NSObject )
+SuperHandle
+Obsolete. Handle used to represent the methods in the base class for this NSObject . (Inherited from NSObject )
+Handle used to represent the methods in the base class for this NSObject .
+Title
+WindowId
+WindowLayer
+Zone
+(Inherited from NSObject )
+
+## Methods
+Name
+Description
+AddObserver(NSObject, NSString, NSKeyValueObservingOptions, IntPtr)
+(Inherited from NSObject )
+AddObserver(NSObject, String, NSKeyValueObservingOptions, IntPtr)
+(Inherited from NSObject )
+AddObserver(NSString, NSKeyValueObservingOptions, Action<NSObservedChange>)
+Registers an object for being observed externally using an arbitrary method. (Inherited from NSObject )
+Registers an object for being observed externally using an arbitrary method.
+AddObserver(String, NSKeyValueObservingOptions, Action<NSObservedChange>)
+Registers an object for being observed externally using an arbitrary method. (Inherited from NSObject )
+Registers an object for being observed externally using an arbitrary method.
+AwakeFromNib()
+(Inherited from NSObject )
+BeginInvokeOnMainThread(Action)
+Invokes the specified action asynchronously on the main UI thread. (Inherited from NSObject )
+Invokes the specified action asynchronously on the main UI thread.
+BeginInvokeOnMainThread(Selector, NSObject)
+Invokes asynchronously the specified code on the main UI thread. (Inherited from NSObject )
+Invokes asynchronously the specified code on the main UI thread.
+Bind(NSString, NSObject, String, NSBindingOptions)
+(Inherited from NSObject )
+Bind(NSString, NSObject, String, NSDictionary)
+(Inherited from NSObject )
+CommitEditing()
+(Inherited from NSObject )
+CommitEditing(NSObject, Selector, IntPtr)
+(Inherited from NSObject )
+ConformsToProtocol(NativeHandle)
+(Inherited from NSObject )
+Copy()
+(Inherited from NSObject )
+DangerousAutorelease()
+Calls the 'autorelease' selector on this object. (Inherited from NSObject )
+Calls the 'autorelease' selector on this object.
+DangerousRelease()
+Calls the 'release' selector on this object. (Inherited from NSObject )
+Calls the 'release' selector on this object.
+DangerousRetain()
+Calls the 'retain' selector on this object. (Inherited from NSObject )
+Calls the 'retain' selector on this object.
+DidChange(NSKeyValueChange, NSIndexSet, NSString)
+(Inherited from NSObject )
+DidChange(NSString, NSKeyValueSetMutationKind, NSSet)
+(Inherited from NSObject )
+DidChangeValue(String)
+(Inherited from NSObject )
+Dispose()
+Releases the resources used by the NSObject object. (Inherited from NSObject )
+Releases the resources used by the NSObject object.
+Dispose(Boolean)
+Releases the resources used by this object. (Inherited from NSObject )
+Releases the resources used by this object.
+DoesNotRecognizeSelector(Selector)
+(Inherited from NSObject )
+Equals(NSObject)
+Determines whether the specified NSObject is equal to the current NSObject . (Inherited from NSObject )
+Determines whether the specified NSObject is equal to the current NSObject .
+Equals(Object)
+Determines whether the specified object is equal to the current NSObject . (Inherited from NSObject )
+Determines whether the specified object is equal to the current NSObject .
+GetBindingInfo(NSString)
+(Inherited from NSObject )
+GetBindingOptionDescriptions(NSString)
+(Inherited from NSObject )
+GetBindingValueClass(NSString)
+(Inherited from NSObject )
+GetDictionaryOfValuesFromKeys(NSString[])
+(Inherited from NSObject )
+GetHashCode()
+Generates a hash code for the current instance. (Inherited from NSObject )
+Generates a hash code for the current instance.
+GetMethodForSelector(Selector)
+(Inherited from NSObject )
+GetNativeHash()
+(Inherited from NSObject )
+Init()
+Initializes the object by calling the Objective-C init method. (Inherited from NSObject )
+Initializes the object by calling the Objective-C init method.
+InitializeHandle(NativeHandle, String, Boolean)
+Initializes the Handle property with the result of a native initializer. (Inherited from NSObject )
+Initializes the Handle property with the result of a native initializer.
+InitializeHandle(NativeHandle, String)
+(Inherited from NSObject )
+InitializeHandle(NativeHandle)
+(Inherited from NSObject )
+Invoke(Action, Double)
+Invokes the specified action after the specified delay. (Inherited from NSObject )
+Invokes the specified action after the specified delay.
+Invoke(Action, TimeSpan)
+Invokes the specified action after the specified delay. (Inherited from NSObject )
+Invokes the specified action after the specified delay.
+InvokeOnMainThread(Action)
+Invokes the specified action synchronously on the main UI thread. (Inherited from NSObject )
+Invokes the specified action synchronously on the main UI thread.
+InvokeOnMainThread(Selector, NSObject)
+Invokes synchronously the specified code on the main UI thread. (Inherited from NSObject )
+Invokes synchronously the specified code on the main UI thread.
+IsEqual(NSObject)
+(Inherited from NSObject )
+IsKindOfClass(Class)
+(Inherited from NSObject )
+IsMemberOfClass(Class)
+(Inherited from NSObject )
+MarkDirty()
+Promotes a regular peer object (IsDirectBinding is true) into a toggleref object. (Inherited from NSObject )
+Promotes a regular peer object (IsDirectBinding is true) into a toggleref object.
+MutableCopy()
+(Inherited from NSObject )
+ObjectDidEndEditing(NSObject)
+(Inherited from NSObject )
+ObserveValue(NSString, NSObject, NSDictionary, IntPtr)
+(Inherited from NSObject )
+PerformSelector(Selector, NSObject, Double, NSString[])
+(Inherited from NSObject )
+PerformSelector(Selector, NSObject, Double)
+(Inherited from NSObject )
+PerformSelector(Selector, NSObject, NSObject)
+(Inherited from NSObject )
+PerformSelector(Selector, NSObject)
+(Inherited from NSObject )
+PerformSelector(Selector, NSThread, NSObject, Boolean, NSString[])
+(Inherited from NSObject )
+PerformSelector(Selector, NSThread, NSObject, Boolean)
+(Inherited from NSObject )
+PerformSelector(Selector)
+(Inherited from NSObject )
+PrepareForInterfaceBuilder()
+(Inherited from NSObject )
+RemoveObserver(NSObject, NSString, IntPtr)
+(Inherited from NSObject )
+RemoveObserver(NSObject, NSString)
+(Inherited from NSObject )
+RemoveObserver(NSObject, String, IntPtr)
+(Inherited from NSObject )
+RemoveObserver(NSObject, String)
+(Inherited from NSObject )
+RespondsToSelector(Selector)
+(Inherited from NSObject )
+SetNilValueForKey(NSString)
+(Inherited from NSObject )
+SetValueForKey(NSObject, NSString)
+(Inherited from NSObject )
+SetValueForKeyPath(NativeHandle, NSString)
+Sets the value for the property identified by a given key path to a given value. (Inherited from NSObject )
+Sets the value for the property identified by a given key path to a given value.
+SetValueForKeyPath(NSObject, NSString)
+(Inherited from NSObject )
+SetValueForUndefinedKey(NSObject, NSString)
+(Inherited from NSObject )
+SetValuesForKeysWithDictionary(NSDictionary)
+(Inherited from NSObject )
+ToString()
+Returns a string representation of the value of the current instance. (Inherited from NSObject )
+Returns a string representation of the value of the current instance.
+Unbind(NSString)
+(Inherited from NSObject )
+ValueForKey(NSString)
+(Inherited from NSObject )
+ValueForKeyPath(NSString)
+(Inherited from NSObject )
+ValueForUndefinedKey(NSString)
+(Inherited from NSObject )
+WillChange(NSKeyValueChange, NSIndexSet, NSString)
+(Inherited from NSObject )
+WillChange(NSString, NSKeyValueSetMutationKind, NSSet)
+(Inherited from NSObject )
+WillChangeValue(String)
+(Inherited from NSObject )
+
+## Extension Methods
+Name
+Description
+AcceptsPreviewPanelControl(NSObject, QLPreviewPanel)
+AccessibilityHitTest(NSObject, CGPoint, UIEvent)
+BeginPreviewPanelControl(NSObject, QLPreviewPanel)
+BrowserAccessibilityDeleteTextAtCursor(NSObject, IntPtr)
+BrowserAccessibilityInsertTextAtCursor(NSObject, String)
+EndPreviewPanelControl(NSObject, QLPreviewPanel)
+GetAccessibilityCustomRotors(NSObject)
+Gets the array of UIAccessibilityCustomRotor objects appropriate for this object.
+Gets the array of UIAccessibilityCustomRotor objects appropriate for this object.
+GetAccessibilityLineEndPositionFromCurrentSelection(NSObject)
+GetAccessibilityLineRangeForPosition(NSObject, IntPtr)
+GetAccessibilityLineStartPositionFromCurrentSelection(NSObject)
+GetAccessibilityNextTextNavigationElement(NSObject)
+GetAccessibilityNextTextNavigationElementBlock(NSObject)
+GetAccessibilityPreviousTextNavigationElement(NSObject)
+GetAccessibilityPreviousTextNavigationElementBlock(NSObject)
+GetAccessibilityTextInputResponder(NSObject)
+GetAccessibilityTextInputResponderHandler(NSObject)
+GetBrowserAccessibilityAttributedValue(NSObject, NSRange)
+GetBrowserAccessibilityContainerType(NSObject)
+GetBrowserAccessibilityCurrentStatus(NSObject)
+GetBrowserAccessibilityDetailsElements(NSObject)
+GetBrowserAccessibilityHasDomFocus(NSObject)
+GetBrowserAccessibilityImageData(NSObject, NSDictionary)
+GetBrowserAccessibilityImageDataSize(NSObject)
+GetBrowserAccessibilityIsRequired(NSObject)
+GetBrowserAccessibilityKeyboardShortcuts(NSObject)
+GetBrowserAccessibilityOrientation(NSObject)
+GetBrowserAccessibilityPressedState(NSObject)
+GetBrowserAccessibilityRoleDescription(NSObject)
+GetBrowserAccessibilitySelectedTextRange(NSObject)
+GetBrowserAccessibilitySortDirection(NSObject)
+GetBrowserAccessibilityValue(NSObject, NSRange)
+GetDebugDescription(INSObjectProtocol)
+GetHandle(INativeObject)
+GetNonNullHandle(INativeObject, String)
+GetValidModes(NSObject, NSFontPanel)
+ObjectDidBeginEditing(NSObject, INSEditor)
+ObjectDidEndEditing(NSObject, INSEditor)
+ProvideImageData(NSObject, IntPtr, UIntPtr, UIntPtr, UIntPtr, UIntPtr, UIntPtr, NSObject)
+ProvideImageToMTLTexture(NSObject, IMTLTexture, IMTLCommandBuffer, UIntPtr, UIntPtr, UIntPtr, UIntPtr, NSObject)
+SetAccessibilityCustomRotors(NSObject, UIAccessibilityCustomRotor[])
+Sets the array of UIAccessibilityCustomRotor objects appropriate for this object.
+Sets the array of UIAccessibilityCustomRotor objects appropriate for this object.
+SetAccessibilityNextTextNavigationElement(NSObject, NSObject)
+SetAccessibilityNextTextNavigationElementBlock(NSObject, AXObjectReturnBlock)
+SetAccessibilityPreviousTextNavigationElement(NSObject, NSObject)
+SetAccessibilityPreviousTextNavigationElementBlock(NSObject, AXObjectReturnBlock)
+SetAccessibilityTextInputResponder(NSObject, IUITextInput)
+SetAccessibilityTextInputResponderHandler(NSObject, UITextInputReturnHandler)
+SetBrowserAccessibilityContainerType(NSObject, BEAccessibilityContainerType)
+SetBrowserAccessibilityCurrentStatus(NSObject, String)
+SetBrowserAccessibilityDetailsElements(NSObject, NSObject[])
+SetBrowserAccessibilityHasDomFocus(NSObject, Boolean)
+SetBrowserAccessibilityIsRequired(NSObject, Boolean)
+SetBrowserAccessibilityKeyboardShortcuts(NSObject, String)
+SetBrowserAccessibilityOrientation(NSObject, BEAccessibilityOrientation)
+SetBrowserAccessibilityPressedState(NSObject, BEAccessibilityPressedState)
+SetBrowserAccessibilityRoleDescription(NSObject, String)
+SetBrowserAccessibilitySelectedTextRange(NSObject, NSRange)
+SetBrowserAccessibilitySortDirection(NSObject, String)
+SetSharedObservers(NSObject, NSKeyValueSharedObserversSnapshot)
+ValidateToolbarItem(NSObject, NSToolbarItem)
+
+## Applies to

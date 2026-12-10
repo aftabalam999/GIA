@@ -1,0 +1,79 @@
+{
+ "goal": "Research current methods, APIs, permissions, and Python implementations for listing open application windows, titles, and application names on macOS.",
+ "language": "English",
+ "complete": "A comprehensive report detailing macOS APIs (Quartz/CGWindowListCopyWindowInfo, AXUIElement Accessibility API, AppleScript/NSWorkspace), Python bindings and libraries (PyObjC, pygetwindow, etc.), practical code examples, permissions required (Screen Recording vs. Accessibility), and trade-offs of each method.",
+ "subqs": [
+  {
+   "id": 1,
+   "q": "What native macOS APIs allow querying open windows, window titles, and application names?",
+   "queries": [
+    "macOS API list open windows window title application name",
+    "CGWindowListCopyWindowInfo Quartz CoreGraphics window list",
+    "AXUIElement copy attribute value kAXWindowsTitleAttribute"
+   ],
+   "status": "pending",
+   "rounds": 0,
+   "summary": "",
+   "confidence": "",
+   "nudged": false,
+   "gap": false
+  },
+  {
+   "id": 2,
+   "q": "How can Python use PyObjC and Quartz (CGWindowListCopyWindowInfo) to retrieve application window lists and titles?",
+   "queries": [
+    "PyObjC Quartz CGWindowListCopyWindowInfo list windows python",
+    "python macos get window title CGWindowListCopyWindowInfo PyObjC"
+   ],
+   "status": "pending",
+   "rounds": 0,
+   "summary": "",
+   "confidence": "",
+   "nudged": false,
+   "gap": false
+  },
+  {
+   "id": 3,
+   "q": "How can Python use the Accessibility API (AXUIElement) or AppleScript/NSWorkspace to list open windows and titles?",
+   "queries": [
+    "python macos AXUIElement pyobjc window title",
+    "python applescript get open windows titles macos",
+    "NSWorkspace runningApplications window title python"
+   ],
+   "status": "pending",
+   "rounds": 0,
+   "summary": "",
+   "confidence": "",
+   "nudged": false,
+   "gap": false
+  },
+  {
+   "id": 4,
+   "q": "What third-party Python libraries exist for macOS window management and how do they function?",
+   "queries": [
+    "python pygetwindow macos support",
+    "python macos list open windows library package"
+   ],
+   "status": "pending",
+   "rounds": 0,
+   "summary": "",
+   "confidence": "",
+   "nudged": false,
+   "gap": false
+  },
+  {
+   "id": 5,
+   "q": "What system permissions (Accessibility, Screen Recording) are required on modern macOS (Catalina through Sequoia) for each window listing method?",
+   "queries": [
+    "macOS CGWindowListCopyWindowInfo screen recording permission kCGWindowName",
+    "macOS AXUIElement accessibility permissions window title privacy"
+   ],
+   "status": "pending",
+   "rounds": 0,
+   "summary": "",
+   "confidence": "",
+   "nudged": false,
+   "gap": false
+  }
+ ]
+}

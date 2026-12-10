@@ -1,0 +1,20 @@
+Note
+Access to this page requires authorization. You can try signing in or changing directories .
+Access to this page requires authorization. You can try changing directories .
+
+## NSWorkspace. Running Applications Property
+
+## Definition
+Important
+Some information relates to prerelease product that may be substantially modified before itâs released. Microsoft makes no warranties, express or implied, with respect to the information provided here.
+[ObjCRuntime.BindingImpl(ObjCRuntime.BindingImplOptions.GeneratedCode | ObjCRuntime.BindingImplOptions.Optimizable)]
+[ObjCRuntime.ThreadSafe]
+public virtual AppKit.NSRunningApplication[] RunningApplications { [Foundation.Export("runningApplications")] get; }
+[<ObjCRuntime.BindingImpl(ObjCRuntime.BindingImplOptions.GeneratedCode | ObjCRuntime.BindingImplOptions.Optimizable)>]
+[<ObjCRuntime.ThreadSafe>]
+[<get: Foundation.Export("runningApplications")>]
+member this.RunningApplications : AppKit.NSRunningApplication[]
+
+## Property Value
+
+## Applies to
