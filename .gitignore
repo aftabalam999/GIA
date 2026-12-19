@@ -77,6 +77,8 @@ recordings/
 **/.env.*
 !.env.example
 !**/.env.example
+# API keys and user settings (written by memory/config_manager.py)
+config/api_keys.json
 
 # --- Compilation & Distribution Artifacts ---
 dist/
