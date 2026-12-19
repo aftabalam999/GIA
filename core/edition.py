@@ -1,10 +1,10 @@
 """
 core/edition.py — which program this is, for plugins that ask.
 
-Plugins written for Torvis (the same plugin file runs in both) check
+Plugins check
 `edition.is_product()` to switch off what only the paid product has (the relay,
-the licence, the phone service). Jarvis is the open-source program: never the
-product, named Jarvis, no relay.
+the licence, the phone service). GIA is the open-source program: never the
+product, named GIA, no relay.
 """
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ def is_product() -> bool:
 def name() -> str:
     try:
         from memory.config_manager import get_assistant_name
-        return get_assistant_name() or "Jarvis"
+        return get_assistant_name() or "GIA"
     except Exception:
-        return "Jarvis"
+        return "GIA"
 
 
 def mark() -> str:

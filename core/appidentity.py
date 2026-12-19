@@ -877,7 +877,7 @@ def _hwnds_for(pid: int) -> list[int]:
 
 def focus(match: "Match", verify: bool = True) -> bool:
     """Bring an already-running application to the front. -> did it work.
-    (`verify` is accepted for plugins written for Torvis; this one always
+    (`verify` is accepted for older plugins; this one always
     reports whether the window came forward.)
 
     WHY OPENING SOMETHING THAT IS ALREADY OPEN IS NOT A NO-OP

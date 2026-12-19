@@ -181,7 +181,7 @@ def _ddg_images(query: str, max_results: int = 12) -> list[dict]:
 
 
 # ── Results as data, for plugins ──────────────────────────────────────────────
-# The same names and shapes as Torvis's web_search, so a plugin written for
+# Stable names and shapes for web_search, so a plugin written for
 # both (Build guide, Shopping assistant, the Holo Desk's news) gets rows here
 # too: [{title, snippet, url, source}]. From DuckDuckGo; `region` / `language`
 # are accepted and not needed by it.

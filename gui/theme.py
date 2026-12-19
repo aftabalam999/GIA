@@ -1,6 +1,6 @@
 """gui/theme.py — Palette, typography and the configuration values every part of the HUD reads.
 
-Split out of ui.py in Mark LVII; behaviour unchanged."""
+Split out of ui.py; behaviour unchanged."""
 from __future__ import annotations
 
 import json
@@ -42,7 +42,7 @@ from PyQt6.QtGui import (
 # Video playback for the HUD. Part of PyQt6, so it costs no new dependency —
 # but the multimedia plugins are a separate piece of the Qt install and can be
 # absent on a stripped-down system, so a failure here disables one feature
-# rather than stopping JARVIS from starting.
+# rather than stopping GIA from starting.
 try:
     from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
     from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem
@@ -108,7 +108,7 @@ class C:
     PRI_GHO   = "#001f2e"
     ACC       = "#ff6b00"
     ACC2      = "#ffcc00"
-    # Mark 58 Deck: what needs attention (a value running high, the voice while
+    # Deck: what needs attention (a value running high, the voice while
     # it speaks). Not linked to the accent the user picks, on purpose: amber
     # has to stay amber against any cyan, green or violet.
     AMB       = "#ffb547"

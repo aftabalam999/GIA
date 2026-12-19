@@ -1,8 +1,8 @@
 """
 core/phonegate.py — confirmations asked on the phone, for plugins that ask.
 
-In Torvis a step requested from the phone is confirmed there with buttons.
-Jarvis has no phone service, so no request ever comes from a phone: nothing is
+A step requested from the phone can be confirmed there with buttons.
+GIA has no phone service, so no request ever comes from a phone: nothing is
 active, nothing can be asked there, and a plugin falls back to asking on the
 screen (core/confirm) — which is what every plugin does when `active()` is
 empty. These are the same names, doing nothing, so a plugin written for both
@@ -60,7 +60,7 @@ def ask(chat, title: str, detail: str, run: Callable[[], str],
         on_cancel: Optional[Callable[[], None]] = None,
         tool: str = "", action: str = "", times: Optional[int] = None) -> str:
     """There is no phone to ask on, so the step is NOT done - exactly what
-    Torvis answers when its phone cannot be asked. (Unreachable in practice:
+    the host answers when its phone cannot be asked. (Unreachable in practice:
     a plugin asks here only for a request that came from the phone.)"""
     if on_cancel is not None:
         try:

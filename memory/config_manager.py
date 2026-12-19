@@ -122,8 +122,8 @@ def is_configured() -> bool:
 
 
 def get_assistant_name() -> str:
-    """Return the configured assistant name, or 'JARVIS' if not set."""
-    return load_api_keys().get("assistant_name", "JARVIS") or "JARVIS"
+    """Return the fixed assistant name ('GIA')."""
+    return "GIA"
 
 
 def get_user_name() -> str:
@@ -133,10 +133,10 @@ def get_user_name() -> str:
 
 @_locked
 def save_assistant_config(assistant_name: str, user_name: str) -> None:
-    """Persist assistant name and user name to config."""
+    """Persist user name to config while keeping assistant_name locked to 'GIA'."""
     ensure_config_dir()
     data = _read_for_write()
-    data["assistant_name"] = assistant_name.strip() or "JARVIS"
+    data["assistant_name"] = "GIA"
     data["user_name"] = user_name.strip()
     _write_config(data)
 
@@ -195,11 +195,11 @@ def get_hud_style() -> str:
     """Which centrepiece the HUD draws: the animated head, or the reactor core.
 
     Taste, not capability — both render in the same software painter and cost
-    about the same. Defaults to the head because that is what MARK LIV shipped
+    about the same. Defaults to the head because that is what earlier versions shipped
     with; anyone who preferred the older look can switch back in ⚙ and the
     choice survives a restart.
     """
-    # Mark 58: the Deck is the look a new install starts with; a choice
+    # the Deck is the look a new install starts with; a choice
     # already made (the head, the reactor) is kept.
     v = str(load_api_keys().get("hud_style", "deck")).strip().lower()
     return v if v in HUD_STYLES else "deck"
@@ -393,7 +393,7 @@ def save_output_device(name: str) -> None:
 def get_plugin_enabled(plugin_name: str, default: bool = True) -> bool:
     """Plugins are enabled by default the moment they're discovered (opt-out
     model). `default` is what to answer before the user chose (plugins written
-    for Torvis pass their own)."""
+    may pass their own)."""
     v = load_api_keys().get("plugins_enabled", {}).get(plugin_name)
     return v if isinstance(v, bool) else default
 
@@ -673,7 +673,7 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
     _write_config(data)
 
 
-# ── Mark 58: how the interface looks (gui/look.py) ───────────────────────────
+# ── how the interface looks (gui/look.py) ───────────────────────────
 # One dict under "ui_look", so a new option is one default here and nothing
 # else; an unknown or broken value falls back to its default, never an error.
 UI_LOOK_DEFAULTS = {

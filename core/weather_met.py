@@ -1,10 +1,10 @@
 """
 core/weather_met.py — the weather as real numbers: MET Norway's forecast for a
-place found on OpenStreetMap. The same code Torvis uses (its core/cloud.py),
+place found on OpenStreetMap. The same code core/cloud.py uses,
 so plugins written for both (Live panels, the Holo Desk, Planet Watch) get the
 same answers here; core/cloud.py re-exports these names.
 
-Jarvis's own cloud-body weather (core/cloud.weather_today, Open-Meteo) is not
+GIA's own cloud-body weather (core/cloud.weather_today, Open-Meteo) is not
 replaced: the cloud body keeps what it had.
 """
 from __future__ import annotations
@@ -22,8 +22,8 @@ STATE_DIR.mkdir(parents=True, exist_ok=True)
 # MET Norway's terms ask for an identifying User-Agent with a way to reach the
 # operator: the program's name, and (_contact) the config's operator_contact,
 # else the project's public page.
-IDENT = "Jarvis-assistant"
-_PROJECT_PAGE = "https://github.com/FatihMakes"
+IDENT = "GIA-assistant"
+_PROJECT_PAGE = "https://github.com/aftabalam999/GIA"
 
 
 def user_tz() -> timezone:

@@ -208,7 +208,7 @@ def bind_screen(show: Callable[[dict], None], hide: Callable[[], None],
 
 # ── the way back in ──────────────────────────────────────────────────────────
 
-# Jarvis has no licence key. "Unlock another way" takes the user's own PIN
+# GIA has no licence key. "Unlock another way" takes the user's own PIN
 # instead, set in the window's settings (set_pin). Only a salted PBKDF2 hash is
 # kept (config `lock_pin`): the PIN itself is never written anywhere. The same
 # pause after wrong tries as for a licence key (_tries) keeps it from being
@@ -268,13 +268,13 @@ def _pin_matches(typed: str, saved: dict) -> bool:
 
 
 def _saved_licence() -> str:
-    """Kept for the name: Jarvis has no licence key."""
+    """Kept for the name: GIA has no licence key."""
     return ""
 
 
 def fallback_name() -> str:
     """What "unlock another way" takes here, in words a plugin can say
-    (Torvis has no such call and says "licence key")."""
+    (other hosts may say "licence key")."""
     return "unlock PIN"
 
 

@@ -1,5 +1,5 @@
 {
-  "_comment": "Sentences plugins ask for by key (core/i18n.t). The same keys as Torvis's locales/en.json; add a key here when a plugin starts using one.",
+  "_comment": "Sentences plugins ask for by key (core/i18n.t). Add a key here when a plugin starts using one.",
   "confirm.build_code": "Write code and run it on this computer",
   "confirm.call": "Call {to} on WhatsApp",
   "confirm.dev_project": "Build a project and run it on this computer (it may install packages)",

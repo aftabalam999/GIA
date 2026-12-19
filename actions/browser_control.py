@@ -26,7 +26,7 @@ from core import appidentity, outcome
 #     was never offered a browser tool it could not serve. Deferring the import
 #     without keeping that would declare `browser_control` on a machine that
 #     cannot run it — the model would call it, get an exception, and describe a
-#     page it never opened. Exactly the failure mode this project spent Mark LVI
+#     page it never opened. Exactly the failure mode this project spent a release
 #     removing from local engines.
 #
 #     So the check stays at module scope and still stops the module loading; it
@@ -175,7 +175,7 @@ def _real_profile_dir(browser: str) -> str:
             print(f"[Browser] ✅ Real profile found for {browser}: {p}")
             return str(p)
 
-    fallback = home / ".jarvis_profiles" / browser
+    fallback = home / ".gia_profiles" / browser
     fallback.mkdir(parents=True, exist_ok=True)
     print(f"[Browser] ⚠️  Real profile not found for {browser}, using: {fallback}")
     return str(fallback)
@@ -696,7 +696,7 @@ class _BrowserSession:
 
         if engine_name == "firefox":
             profile = _firefox_profile_dir() or str(
-                Path.home() / ".jarvis_profiles" / "firefox"
+                Path.home() / ".gia_profiles" / "firefox"
             )
             kwargs: dict = {
                 "headless":    False,
@@ -710,17 +710,17 @@ class _BrowserSession:
             try:
                 self._context = await engine_obj.launch_persistent_context(profile, **kwargs)
             except Exception as e:
-                print(f"[Browser] Firefox real profile failed ({e}), using JARVIS profile")
-                jarvis = str(Path.home() / ".jarvis_profiles" / "firefox_jarvis")
-                Path(jarvis).mkdir(parents=True, exist_ok=True)
-                self._context = await engine_obj.launch_persistent_context(jarvis, **kwargs)
+                print(f"[Browser] Firefox real profile failed ({e}), using GIA profile")
+                gia = str(Path.home() / ".gia_profiles" / "firefox_gia")
+                Path(gia).mkdir(parents=True, exist_ok=True)
+                self._context = await engine_obj.launch_persistent_context(gia, **kwargs)
 
             self._page = await self._adopt_page()
             print(f"[Browser] ✅ Firefox launched")
             return
 
         if engine_name == "webkit":
-            safari_profile = str(Path.home() / ".jarvis_profiles" / "safari")
+            safari_profile = str(Path.home() / ".gia_profiles" / "safari")
             Path(safari_profile).mkdir(parents=True, exist_ok=True)
             kwargs = {
                 "headless":    False,
@@ -793,17 +793,17 @@ class _BrowserSession:
 
         # The real profile could not be opened (browser already open / locked
         # profile / newer Chrome versions block the real profile under
-        # automation). Fall back to a persistent JARVIS automation profile —
+        # automation). Fall back to a persistent GIA automation profile —
         # accounts logged in here once stay logged in on later sessions too.
-        jarvis_profile = str(Path.home() / ".jarvis_profiles" / self.browser_name)
-        Path(jarvis_profile).mkdir(parents=True, exist_ok=True)
-        print(f"[Browser] Retrying with JARVIS profile: {jarvis_profile}")
+        gia_profile = str(Path.home() / ".gia_profiles" / self.browser_name)
+        Path(gia_profile).mkdir(parents=True, exist_ok=True)
+        print(f"[Browser] Retrying with GIA profile: {gia_profile}")
 
         try:
-            self._context = await engine_obj.launch_persistent_context(jarvis_profile, **kwargs)
+            self._context = await engine_obj.launch_persistent_context(gia_profile, **kwargs)
             self._page = await self._adopt_page()
             self.profile_kind = "separate"
-            print(f"[Browser] ✅ Launched [{label}] with JARVIS profile "
+            print(f"[Browser] ✅ Launched [{label}] with GIA profile "
                   f"(sign-ins persist across sessions)")
         except Exception as e2:
             raise RuntimeError(f"Could not launch {self.browser_name}: {e2}") from e2
@@ -882,8 +882,7 @@ class _BrowserSession:
         page = await self._get_page()
         try:
             if text:
-                await page.get_by_text(text, exact=False).first.click(timeout=8_000)
-                return f"Clicked text: '{text}'"
+                return await self.smart_click(text)
             if selector:
                 await page.click(selector, timeout=8_000)
                 return f"Clicked selector: {selector}"
@@ -953,30 +952,96 @@ class _BrowserSession:
                 results.append(f"✗ {selector}: {e}")
         return "Form filled: " + ", ".join(results)
 
+    @staticmethod
+    async def _first_visible(loc, limit: int = 12):
+        """The first match a person could actually see. `.first` alone was
+        often a hidden copy - a mobile menu, an off-screen duplicate - and the
+        click went to nothing."""
+        try:
+            n = await loc.count()
+        except Exception:
+            return None
+        for i in range(min(n, limit)):
+            el = loc.nth(i)
+            try:
+                if await el.is_visible():
+                    return el
+            except Exception:
+                continue
+        return None
+
+    async def _page_state(self, page) -> tuple:
+        try:
+            text_len = await page.evaluate(
+                "document.body ? document.body.innerText.length : 0")
+        except Exception:
+            text_len = -1
+        # Not the focused element: clicking any button moves focus to it, so
+        # "focus changed" was true of a click that did nothing at all.
+        try:
+            shape = await page.evaluate(
+                "[document.getElementsByTagName('*').length, Math.round(window.scrollY),"
+                " document.title]")
+        except Exception:
+            shape = None
+        return page.url, text_len, len(page.context.pages), shape
+
+    async def _click_checked(self, page, el, label: str) -> str:
+        """Click `el`, then say what changed - never just "Clicked"."""
+        before = await self._page_state(page)
+        try:
+            await el.scroll_into_view_if_needed(timeout=3_000)
+        except Exception:
+            pass
+        await el.click(timeout=5_000)
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=4_000)
+        except Exception:
+            pass
+        await asyncio.sleep(0.6)
+        after = await self._page_state(page)
+        if after[2] > before[2]:
+            return outcome.done("browser_control", clicked=label, result="a new tab opened")
+        if after[0] != before[0]:
+            return outcome.done("browser_control", clicked=label, result=f"page is now {after[0]}")
+        if after[1] != before[1] or after[3] != before[3]:
+            return outcome.done("browser_control", clicked=label,
+                                result="the page content changed")
+        return outcome.unverified(
+            "browser_control", "clicked, but the page did not visibly change",
+            clicked=label)
+
     async def smart_click(self, description: str) -> str:
         page = await self._get_page()
-        for role in ("button", "link", "searchbox", "textbox", "menuitem", "tab"):
-            try:
-                loc = page.get_by_role(role, name=description)
-                if await loc.count() > 0:
-                    await loc.first.click(timeout=5_000)
-                    return f"Clicked ({role}): '{description}'"
-            except Exception:
-                pass
-        for attempt in (
-            lambda: page.get_by_text(description, exact=False).first.click(timeout=5_000),
-            lambda: page.get_by_placeholder(description, exact=False).first.click(timeout=5_000),
-            lambda: page.locator(
-                f'[alt*="{description}" i],[title*="{description}" i],'
-                f'[aria-label*="{description}" i]'
-            ).first.click(timeout=5_000),
+        roles = ("link", "button", "menuitem", "tab", "option", "treeitem",
+                 "checkbox", "radio", "searchbox", "textbox")
+        # Exact names first, everywhere, then partial ones: "Home" must not
+        # land on "Home Depot coupons" when a link called exactly "Home" exists.
+        for exact in (True, False):
+            for role in roles:
+                el = await self._first_visible(
+                    page.get_by_role(role, name=description, exact=exact))
+                if el is not None:
+                    try:
+                        return await self._click_checked(page, el, f"{role} '{description}'")
+                    except Exception:
+                        continue
+        safe = description.replace('"', '\\"')
+        for loc in (
+            page.get_by_text(description, exact=True),
+            page.get_by_text(description, exact=False),
+            page.get_by_placeholder(description, exact=False),
+            page.locator(f'[aria-label*="{safe}" i],[title*="{safe}" i],[alt*="{safe}" i]'),
         ):
-            try:
-                await attempt()
-                return f"Clicked: '{description}'"
-            except Exception:
-                pass
-        return f"Could not find element: '{description}'"
+            el = await self._first_visible(loc)
+            if el is not None:
+                try:
+                    return await self._click_checked(page, el, f"'{description}'")
+                except Exception:
+                    continue
+        return outcome.failed("browser_control",
+                              f"no visible element called '{description}' on the page",
+                              url=page.url)
 
     async def smart_type(self, description: str, text: str) -> str:
         page = await self._get_page()
@@ -1021,7 +1086,7 @@ class _BrowserSession:
     async def screenshot(self, path: str = None) -> str:
         page = await self._get_page()
         try:
-            save_path = path or str(Path.home() / "Desktop" / "jarvis_screenshot.png")
+            save_path = path or str(Path.home() / "Desktop" / "gia_screenshot.png")
             await page.screenshot(path=save_path, full_page=False)
             return f"Screenshot saved: {save_path}"
         except Exception as e:
@@ -1265,6 +1330,21 @@ def browser_control(
         _log(player, result)
         return result
 
+    # ── A click on the page the USER is looking at ───────────────────────────
+    # Navigation opens in the user's own browser (above). Starting the
+    # automation window for a click then opened a SECOND browser on the same
+    # address and clicked in that one, not in the page on the screen. With no
+    # automation session running, a named click goes to the visible window
+    # through core/smartclick.py, which finds the link, clicks it and checks.
+    if action in ("click", "smart_click") and not _registry.has(browser) \
+            and not params.get("selector"):
+        named = (params.get("description") or params.get("text") or "").strip()
+        if named:
+            from core import smartclick
+            result = smartclick.click_named(named, app=params.get("browser") or "")
+            _log(player, result)
+            return result
+
     # ── Interactive actions (click/type/read…) ───────────────────────────────
     # These require a physically controllable browser; the automation window
     # only opens here, and as soon as it opens it goes to the user's last
@@ -1363,7 +1443,9 @@ TOOL = {
         "TO CLICK OR TYPE ON A PAGE, PREFER action='smart_click' or "
         "action='smart_type' with a 'description' of what the thing SAYS on "
         "screen - the visible label, in the page's own language. They search "
-        "the page by role, label, placeholder and text and find it. Plain "
+        "the page by role, label, placeholder and text and find it, also on "
+        "the page already open in the user's own browser, and the result says "
+        "what the click changed - report that; never ask the user to check. Plain "
         "'click' with a 'selector' needs a CSS selector that is exactly right "
         "for that site's markup, which is not something to guess at; use it "
         "only when the selector is known. "

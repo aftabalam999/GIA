@@ -1,8 +1,6 @@
 #computer_control.py
-import io
 import json
 import platform
-import re
 import string
 import subprocess
 import sys
@@ -67,7 +65,7 @@ _SAFE_SCREENSHOT_ROOTS = (
 )
 
 def _safe_screenshot_path(requested: str | None) -> Path:
-    fallback = Path.home() / "Desktop" / "jarvis_screenshot.png"
+    fallback = Path.home() / "Desktop" / "gia_screenshot.png"
     if not requested:
         return fallback
     try:
@@ -345,7 +343,7 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
         No target. It sent Alt+F4 to whatever window had focus, and while
         somebody is talking to the assistant the window with focus is very
         often the assistant — which is why people reported that asking it to
-        close an app closed JARVIS itself. It also returned nothing at all, so
+        close an app closed GIA itself. It also returned nothing at all, so
         the model announced a success it had no information about.
 
         The keystroke is not fixable by aiming it better. "The focused window"
@@ -460,51 +458,6 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
     )
 
 
-def _screen_find(description: str) -> tuple[int, int] | None:
-    api_key = _get_api_key()
-    if not api_key:
-        print("[ComputerControl] ⚠️ No API key for screen_find")
-        return None
-
-    try:
-        from google import genai
-        from google.genai import types as gtypes
-
-        _require_pyautogui()
-        w, h  = pyautogui.size()
-        img   = pyautogui.screenshot()
-        buf   = io.BytesIO()
-        img.save(buf, format="PNG")
-        image_bytes = buf.getvalue()
-
-        prompt = (
-            f"This is a screenshot of a {w}×{h} pixel screen. "
-            f"Locate the UI element described as: '{description}'. "
-            f"Reply with ONLY the center coordinates as: x,y "
-            f"If the element is not visible, reply: NOT_FOUND"
-        )
-
-        from core import gemini
-        response = gemini.call(
-            [gtypes.Part.from_bytes(data=image_bytes, mime_type="image/png"), prompt],
-            tier=gemini.FAST, timeout_ms=20_000,
-        )
-        if response is None:
-            return None
-
-        text = (response.text or "").strip()
-        if "NOT_FOUND" in text.upper():
-            return None
-
-        match = re.search(r"(\d+)\s*,\s*(\d+)", text)
-        if match:
-            return int(match.group(1)), int(match.group(2))
-
-    except Exception as e:
-        print(f"[ComputerControl] ⚠️ screen_find failed: {e}")
-
-    return None
-
 def computer_control(
     parameters: dict,
     response=None,
@@ -548,8 +501,8 @@ def computer_control(
       wait          — sleep N seconds
       clear_field   — select-all + delete
       focus_window  — bring window to foreground
-      screen_find   — AI element finder (returns x,y)
-      screen_click  — AI element finder + click
+      click_on      — click a NAMED element and verify it (core/smartclick)
+      screen_find   — where a named element is (returns x,y)
       random_data   — generate fake form data
       user_data     — pull real data from memory
     """
@@ -576,6 +529,22 @@ def computer_control(
             return _smart_type(
                 params.get("text", ""),
                 clear_first=params.get("clear_first", True),
+            )
+
+        # A click on something NAMED goes through core/smartclick.py: found in
+        # the accessibility tree (or, failing that, by a vision model on the
+        # right coordinate grid), clicked, and then checked on screen. Bare x/y
+        # is kept for a coordinate the user really gave.
+        named = (params.get("target") or params.get("description") or "").strip()
+        if action in ("click", "left_click", "double_click", "right_click",
+                      "screen_click", "click_on") and named:
+            from core import smartclick
+            return smartclick.click_named(
+                named,
+                within=params.get("within", ""),
+                app=params.get("app_name", ""),
+                button="right" if action == "right_click" else "left",
+                clicks=2 if action == "double_click" else 1,
             )
 
         if action in ("click", "left_click"):
@@ -620,17 +589,13 @@ def computer_control(
             return _screenshot(params.get("path"))
 
         if action == "screen_find":
-            coords = _screen_find(params.get("description", ""))
-            return f"{coords[0]},{coords[1]}" if coords else "NOT_FOUND"
+            from core import smartclick
+            return smartclick.locate_named(
+                named, within=params.get("within", ""))
 
-        if action == "screen_click":
-            desc   = params.get("description", "")
-            coords = _screen_find(desc)
-            if coords:
-                time.sleep(0.2)
-                _click(x=coords[0], y=coords[1])
-                return f"Clicked '{desc}' at {coords}"
-            return f"Element not found on screen: '{desc}'"
+        if action in ("screen_click", "click_on"):
+            return outcome.failed("click", "nothing was named to click",
+                                  hint="put what to click in 'target'")
 
         if action == "wait":
             secs = float(params.get("seconds", 1.0))
@@ -687,6 +652,17 @@ TOOL = {
         "Always name the application in 'app_name'; there is no action that "
         "closes 'whatever is in front', because that is usually the assistant. "
         "To OPEN an application use the open_app tool instead. "
+        "CLICKING: to click anything the user names - a link, a button, a "
+        "person or channel in Slack/WhatsApp/Teams, a file, a tab, a menu item - "
+        "use action='click_on' with 'target' set to the text shown on it, "
+        "copied in the screen's own language and script when you know it, and "
+        "'within' set to the section it sits in when that helps (for example "
+        "'Direct messages'). Put the app in 'app_name' when it is not the window "
+        "in front. The tool finds the element itself, clicks it and then CHECKS "
+        "on screen whether it worked, retrying once if it missed. NEVER pass x/y "
+        "estimated from a screenshot - those guesses miss. Do not ask the user "
+        "whether the click worked: the result already says so. "
+        "double_click and right_click take 'target' the same way. "
         "Read the status the tool returns: 'done' means it was confirmed, "
         "'unverified' means it was requested and could NOT be confirmed - say "
         "so rather than claiming success - and 'ask' means nothing was done "
@@ -695,14 +671,14 @@ TOOL = {
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Controls the computer: type, click, hotkeys, scroll, screenshots, and close_app to close a named application (put its name in 'app_name'). Use open_app to open one."
+        "Controls the computer: click_on clicks a named thing on screen ('target') and checks it worked; type, hotkeys, scroll, screenshots, and close_app to close a named application (put its name in 'app_name'). Use open_app to open one."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | close_app | screen_find | screen_click | random_data | user_data"
+                "description": "click_on | type | smart_type | click | double_click | right_click | hotkey | press | scroll | move | copy | paste | screenshot | wait | clear_field | focus_window | close_app | screen_find | random_data | user_data"
             },
             "app_name": {
                 "type": "STRING",
@@ -726,11 +702,11 @@ TOOL = {
             },
             "x": {
                 "type": "INTEGER",
-                "description": "X coordinate"
+                "description": "X coordinate - only one the user stated; never estimated from a picture"
             },
             "y": {
                 "type": "INTEGER",
-                "description": "Y coordinate"
+                "description": "Y coordinate - only one the user stated; never estimated from a picture"
             },
             "keys": {
                 "type": "STRING",
@@ -756,9 +732,26 @@ TOOL = {
                 "type": "STRING",
                 "description": "Window title for focus_window"
             },
+            "target": {
+                "type": "STRING",
+                "description": (
+                    "For click_on / double_click / right_click / screen_find: "
+                    "the text shown on the thing to click, e.g. 'Rahul Sharma', "
+                    "'Sign in', 'Pricing'. For an icon with no text, a short "
+                    "description of it ('the gear icon')."
+                )
+            },
+            "within": {
+                "type": "STRING",
+                "description": (
+                    "Optional: the heading of the section the target is in, "
+                    "e.g. 'Direct messages', 'Channels', 'Inbox'. Use it when "
+                    "the same name also appears elsewhere on screen."
+                )
+            },
             "description": {
                 "type": "STRING",
-                "description": "Element description for screen_find/screen_click"
+                "description": "Older name for 'target'"
             },
             "type": {
                 "type": "STRING",
