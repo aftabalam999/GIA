@@ -1,0 +1,32 @@
+name: Python
+
+on:
+  push:
+    branches: [ "main", "v1/desktop/voice-agents" ]
+  pull_request:
+    branches: [ "main", "v1/desktop/voice-agents" ]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Compile every Python file
+      run: |
+        git ls-files -z '*.py' | xargs -0 python -m py_compile
+        echo "Compiled $(git ls-files '*.py' | wc -l | tr -d ' ') files"
+
+    - name: Check JSON files parse
+      run: |
+        git ls-files -z '*.json' | xargs -0 -n1 python -c "import json,sys; json.load(open(sys.argv[1], encoding='utf-8'))"
