@@ -2,7 +2,10 @@ import subprocess
 import sys
 import json
 import re
+import os
+import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 
 
@@ -15,6 +18,14 @@ BASE_DIR           = get_base_dir()
 API_CONFIG_PATH    = BASE_DIR / "config" / "api_keys.json"
 DESKTOP            = Path.home() / "Desktop"
 MAX_BUILD_ATTEMPTS = 3
+# Optimize sends the whole file and takes back a whole file. Above this the
+# answer risks being cut off at the model's output limit — and a cut-off answer
+# saved over the original is a file that silently lost its second half.
+MAX_OPTIMIZE_CHARS = 40_000
+# An optimized file this much shorter than the original is more likely a
+# truncated answer than a better program; it is kept beside the original.
+MIN_OPTIMIZED_RATIO = 0.5
+BACKUP_DIR_NAME    = ".gia_backup"   # same folder name the coding agent uses
 # Model choice lives in core/gemini.py, and so does the timeout and the
 # fallback ladder. Writing a model name here is what left this file hanging
 # forever whenever that one alias was unwell.
@@ -82,6 +93,67 @@ def _save_file(path: Path, content: str) -> str:
         return f"Saved to: {path}"
     except Exception as e:
         return f"Could not save: {e}"
+
+
+def _backup(path: Path) -> Path:
+    """Copy a file into <its folder>/.gia_backup/<time>/ before it is changed."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest_dir = path.parent / BACKUP_DIR_NAME / stamp
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / path.name
+    shutil.copy2(path, dest)
+    return dest
+
+
+def _replace_file(path: Path, new_content: str, label: str) -> tuple[bool, str]:
+    """Overwrite an existing file safely: never with nothing, always with a
+    backup first, written whole (temp file + rename) so a crash halfway leaves
+    the original, and with one "undo" that puts the original back."""
+    if not new_content.strip():
+        return False, "The model sent back an empty file, so nothing was changed."
+    try:
+        # The model's answer comes back stripped; keep the file's last newline.
+        if path.read_bytes().endswith(b"\n") and not new_content.endswith("\n"):
+            new_content += "\n"
+    except Exception:
+        pass
+    try:
+        backup = _backup(path)
+    except Exception as e:
+        return False, f"Could not make a backup first ({e}), so nothing was changed."
+    tmp = path.with_name(f".{path.name}.gia-tmp")
+    try:
+        tmp.write_text(new_content, encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as e:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+        return False, f"Could not save ({e}); the original is unchanged."
+
+    try:
+        from core.undo import push_undo
+
+        def _undo(target=path, saved=backup):
+            if not saved.exists():
+                return f"The backup of '{target.name}' is gone; nothing restored."
+            shutil.copy2(saved, target)
+            return f"Restored '{target.name}' from before the {label}."
+        push_undo(f"{label} of {path.name}", _undo)
+    except Exception as e:
+        print(f"[Code] undo not registered: {e}")
+    return True, f"Saved to: {path} (the original is backed up at {backup})"
+
+
+def _sibling(path: Path, tag: str) -> Path:
+    """name.py -> name.<tag>.py, numbered if that already exists."""
+    candidate = path.with_name(f"{path.stem}.{tag}{path.suffix}")
+    n = 2
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem}.{tag}{n}{path.suffix}")
+        n += 1
+    return candidate
 
 
 def _preview(code: str, lines: int = 10) -> str:
@@ -341,7 +413,9 @@ Updated code:"""
     except Exception as e:
         return f"Could not edit code: {e}"
 
-    status = _save_file(Path(file_path), edited)
+    ok, status = _replace_file(Path(file_path), edited, "edit")
+    if not ok:
+        return f"Could not edit {Path(file_path).name}: {status}"
     print(f"[Code] ✅ Edited: {file_path}")
     return f"File edited. {status}\n\nPreview:\n{_preview(edited)}"
 
@@ -393,6 +467,10 @@ def _optimize_action(file_path, code, language, output_path, player) -> str:
             return err
     if not code:
         return "Please provide code or a file path to optimize, sir."
+    if len(code) > MAX_OPTIMIZE_CHARS:
+        return (f"That code is {len(code):,} characters — too long to optimize "
+                f"safely in one pass (limit {MAX_OPTIMIZE_CHARS:,}). Nothing was "
+                f"changed. Ask me to optimize one function or section at a time.")
 
     if player:
         player.write_log("[Code] Optimizing code...")
@@ -410,7 +488,7 @@ Optimize the following code for:
 Return ONLY the optimized code — no explanation, no markdown, no backticks.
 
 Original code:
-{code[:6000]}
+{code}
 
 Optimized code:"""
 
@@ -420,23 +498,37 @@ Optimized code:"""
     except Exception as e:
         return f"Could not optimize code: {e}"
 
-    # Kaydet
-    if file_path:
-        save_path = Path(file_path)
-    else:
-        save_path = _resolve_save_path(output_path, lang)
-
-    status = _save_file(save_path, optimized)
-    print(f"[Code] ✅ Optimized: {save_path}")
+    if not optimized.strip():
+        return "The model sent back nothing, so no code was changed."
 
     original_lines  = len(code.splitlines())
     optimized_lines = len(optimized.splitlines())
     diff = original_lines - optimized_lines
+    note = ""
+
+    if file_path:
+        save_path = Path(file_path)
+        if original_lines >= 20 and optimized_lines < original_lines * MIN_OPTIMIZED_RATIO:
+            # Too much shorter to trust: keep it beside the original instead.
+            save_path = _sibling(save_path, "optimized")
+            status = _save_file(save_path, optimized)
+            note = (f"\nThe result is much shorter than the original, so I did not "
+                    f"replace {Path(file_path).name}; compare the two first.")
+        else:
+            ok, status = _replace_file(save_path, optimized, "optimization")
+            if not ok:
+                return f"Could not optimize {save_path.name}: {status}"
+    else:
+        save_path = _resolve_save_path(output_path, lang)
+        if save_path.exists():
+            save_path = _sibling(save_path, "optimized")
+        status = _save_file(save_path, optimized)
+    print(f"[Code] ✅ Optimized: {save_path}")
 
     return (
         f"Code optimized. {status}\n"
         f"Lines: {original_lines} → {optimized_lines} "
-        f"({'−' if diff > 0 else '+'}{abs(diff)} lines)\n\n"
+        f"({'−' if diff > 0 else '+'}{abs(diff)} lines){note}\n\n"
         f"Preview:\n{_preview(optimized)}"
     )
 
@@ -503,13 +595,17 @@ Be specific and actionable. If you see an error message, quote it exactly."""
 
         if file_path and file_content:
 
+            # The answer's code block is usually a snippet — the lines around
+            # the error — not the whole file. It used to be written over the
+            # file, deleting everything else in it. Keep it beside the file.
             code_match = re.search(r"```[a-zA-Z]*\n(.*?)```", analysis, re.DOTALL)
-            if code_match:
-                fixed_code = code_match.group(1).strip()
-                save_path  = Path(file_path)
-                _save_file(save_path, fixed_code)
-                analysis += f"\n\n✅ Fixed code has been saved to: {file_path}"
-                print(f"[Code] ✅ Fixed code saved: {file_path}")
+            if code_match and code_match.group(1).strip():
+                fix_path = _sibling(Path(file_path), "suggested_fix")
+                status   = _save_file(fix_path, code_match.group(1).strip() + "\n")
+                if status.startswith("Saved"):
+                    analysis += (f"\n\nThe suggested code is saved to {fix_path}. "
+                                 f"{Path(file_path).name} itself was not changed.")
+                    print(f"[Code] Suggested fix saved: {fix_path}")
 
         return analysis
 
