@@ -25,6 +25,10 @@ def _undo_move(src: Path, dst: Path):
     def _fn():
         if not dst.exists():
             return f"'{dst.name}' is no longer there — nothing moved back."
+        # Something new took the old name since: moving back would overwrite it.
+        if src.exists():
+            return (f"There is already a '{src.name}' in {src.parent.name}/ — "
+                    f"leaving both where they are rather than overwrite it.")
         src.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(dst), str(src))
         return f"'{src.name}' is back in {src.parent.name}/."
@@ -183,6 +187,17 @@ def _format_size(b: int) -> str:
         b /= 1024
     return f"{b:.1f} TB"
 
+def _discard(target: Path) -> None:
+    """Remove something an undo is taking back: to the Trash when possible, so
+    even an undo the user did not mean can itself be recovered."""
+    if _SEND2TRASH:
+        send2trash.send2trash(str(target))
+    elif target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+
+
 def _safe_trash(target: Path) -> str:
 
     if not _SEND2TRASH:
@@ -313,6 +328,11 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
 
         if dst.is_dir():
             dst = dst / src.name
+        # Never replace what is already at the destination: shutil.move would
+        # overwrite a file there, and undo could not bring it back.
+        if dst.exists():
+            return (f"'{dst.name}' already exists in {dst.parent.name}/ — "
+                    f"nothing was moved. Rename one of them first.")
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         origin = src.resolve()
@@ -342,6 +362,11 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
 
         if dst.is_dir():
             dst = dst / src.name
+        # Never replace what is already at the destination: copy2 would
+        # overwrite it, and undoing the copy would then delete the user's file.
+        if dst.exists():
+            return (f"'{dst.name}' already exists in {dst.parent.name}/ — "
+                    f"nothing was copied. Rename one of them first.")
 
         dst.parent.mkdir(parents=True, exist_ok=True)
 
@@ -355,11 +380,9 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
         def _undo_copy():
             if not _copy.exists():
                 return f"The copy '{_copy.name}' is already gone."
-            if _copy.is_dir():
-                shutil.rmtree(_copy)
-            else:
-                _copy.unlink()
-            return f"Removed the copy in {_copy.parent.name}/."
+            _discard(_copy)
+            where = "to the Trash" if _SEND2TRASH else "for good"
+            return f"Removed the copy in {_copy.parent.name}/ ({where})."
         push_undo(f"copied {src.name} to {dst.parent.name}/", _undo_copy)
 
         return f"Copied: {src.name} → {dst.parent.name}/"
