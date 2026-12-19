@@ -53,7 +53,7 @@ class _Pending:
     detail:  str
     run:     Callable[[], str]
     at:      float
-    # Plugins written for Torvis (the same file runs in both) pass these:
+    # Plugins may pass these:
     # what to do with the result once it ran, and what to do when it is
     # cancelled, expires or cannot be asked - a caller waiting on the answer
     # (plugins/screen_agent) is released at once.
@@ -103,7 +103,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
 
     `report(result)` receives what `run` returned once it ran; `on_cancel()`
     is called when it is cancelled, expires or cannot be asked. `always` and
-    `on_behalf` are accepted for plugins written for Torvis: here every such
+    `on_behalf` are accepted for plugins: here every such
     step is simply asked, as a plain confirmation.
 
     Returns the sentence the tool should hand back to the model — phrased as an

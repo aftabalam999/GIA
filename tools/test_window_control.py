@@ -27,7 +27,7 @@ if sys.platform != "win32":
     print("SKIPPED - the window checks here are Windows only")
     sys.exit(0)
 
-# Measured as the app is: Jarvis's window (Qt) is per-monitor DPI aware.
+# Measured as the app is: GIA's window (Qt) is per-monitor DPI aware.
 try:
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 except Exception:
@@ -45,7 +45,7 @@ def check(name, cond, detail=""):
     print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not cond else ""))
 
 
-TITLE = f"JarvisWindowTest {uuid.uuid4().hex[:10]}"
+TITLE = f"GiaWindowTest {uuid.uuid4().hex[:10]}"
 script = Path(tempfile.mkdtemp()) / "test_window.pyw"
 script.write_text(
     "import tkinter as tk, sys\n"

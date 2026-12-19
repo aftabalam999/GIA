@@ -1,6 +1,6 @@
 """gui/hud.py — The centre of the HUD: the avatar or the reactor core, the state line and the waveform.
 
-Split out of ui.py in Mark LVII; behaviour unchanged."""
+Split out of ui.py; behaviour unchanged."""
 from __future__ import annotations
 
 import json
@@ -119,7 +119,7 @@ class HudCanvas(QWidget):
         self._base_scale = 1.0    # slow "breathing" target; amp is added per-frame
         self._base_halo  = 55.0
 
-        # Mark 58 HUD: motion phase (scaled by the user's motion choice), the
+        # HUD: motion phase (scaled by the user's motion choice), the
         # start-up build, the lines to the panels and the cursor's pull.
         self._mphase = 0.0
         self._boot_t0 = None
@@ -343,7 +343,7 @@ class HudCanvas(QWidget):
         dt = now - self._step_t
         self._step_t = now
         # Integrated, not derived from absolute time: multiplying wall-clock by
-        # a rate that changes with state jumps the rings the instant JARVIS
+        # a rate that changes with state jumps the rings the instant GIA
         # starts talking. Same lesson the head's sway taught.
         self._core_phase += min(0.10, max(0.0, dt))
         try:
@@ -473,7 +473,7 @@ class HudCanvas(QWidget):
         metrics timer, every 2 s)."""
         self._ro = (max(0.0, min(100.0, float(cpu))), max(0.0, min(100.0, float(mem))), str(net or ""))
 
-    # ── Mark 58 HUD helpers ──────────────────────────────────────────────────
+    # ── HUD helpers ──────────────────────────────────────────────────
     def set_connectors(self, lines) -> None:
         """The lines from the panels to the core, in this widget's space, for
         the pulses that run along them."""
@@ -527,7 +527,7 @@ class HudCanvas(QWidget):
         return cx, band_t + band_h / 2.0, r
 
     def _paint_deck(self, p: QPainter, cx0: float, cy0: float, r: float) -> None:
-        """Mark 58's centrepiece, from the outside in: a bearing scale, a
+        """The centrepiece, from the outside in: a bearing scale, a
         segmented ring with a running highlight, the computer's own CPU and
         memory as arcs (the assistant's name and the release written in the
         gaps), a radar sweep, two tilted orbits, three broken rings, a
@@ -656,7 +656,7 @@ class HudCanvas(QWidget):
                 fs = max(8.0, min(11.0, r * 0.034))
                 name = str(self._assistant_name or "").upper()[:18]
                 arc_text(c, " ".join(name), rr, -90.0, fs, with_alpha(C.WHITE, 0.85))
-                arc_text(c, "MARK  LVIII", rr, 90.0, fs * 0.85, with_alpha(main, 0.6), bottom=True)
+                arc_text(c, "G I A", rr, 90.0, fs * 0.85, with_alpha(main, 0.6), bottom=True)
             if net and r > 120 and b >= 1.0:
                 p.setFont(px_font(9, mono=True))
                 p.setPen(QPen(with_alpha(main, 0.65)))

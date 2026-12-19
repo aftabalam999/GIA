@@ -155,7 +155,7 @@ PROVIDER_PREFIX = "prov:"
 # real quota when they are healthy, and a rung that is down is set aside by the
 # cooldown after one attempt instead of being paid for on every call.
 #
-# Re-measured for Mark LVII (2026-09-15), same key:
+# Re-measured 2026-09-15, same key:
 #     gemini-2.5-flash / -lite   404 "no longer available to new users"
 #     gemini-3.5-flash-lite      0.56s      gemini-flash-lite-latest  0.59s
 #     gemini-3.6-flash           2.52s, then a 504 after 19s
@@ -716,9 +716,9 @@ def call(contents, tier: str = FAST, config=None,
          provider: str = "", vision: bool = False, extra_body: dict | None = None):
     """Run one generation, walking the ladder until one answers.
 
-    `vision=True`: the request IS a picture (plugins written for Torvis pass
+    `vision=True`: the request IS a picture (some plugins pass
     it) - only models that read images are asked, so a text-only provider on
-    the ladder is skipped. `extra_body` is for Torvis's own server and has no
+    the ladder is skipped. `extra_body` is for a relay server and has no
     meaning here; it is accepted and not sent.
 
     Returns the SDK's own response object, so callers that need more than the
@@ -884,16 +884,16 @@ def parse_json(raw: str, default=None):
     return default
 
 
-# ── Names plugins written for Torvis ask for ──────────────────────────────────
-# Torvis can route requests through its subscription server (the "relay").
-# Jarvis has none: every request goes to the user's own key or provider.
+# ── Names plugins ask for ───────────────────────────────────────────────────
+# Some hosts route requests through a subscription server (the "relay").
+# GIA has none: every request goes to the user's own key or provider.
 
 def relay() -> None:
-    """The subscription server: there is none in Jarvis."""
+    """The subscription server: there is none in GIA."""
     return None
 
 
 def rest_request(path: str, **kwargs):
     """A request to the subscription server. Plugins call this only after
     relay() said there is one, which is never the case here."""
-    raise RuntimeError("no subscription server in Jarvis - this request needs one")
+    raise RuntimeError("no subscription server in GIA - this request needs one")

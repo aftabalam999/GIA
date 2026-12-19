@@ -1,4 +1,4 @@
-"""gui/look.py — Mark 58: how the interface looks, and the pieces that draw it.
+"""gui/look.py — how the interface looks, and the pieces that draw it.
 
   * LOOK: the user's appearance choices (memory/config_manager "ui_look"),
     read once and changed live from the Appearance panel;

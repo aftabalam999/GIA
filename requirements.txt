@@ -1,4 +1,4 @@
-# ── MARK LVI — Python dependencies ────────────────────────────────────────────
+# ── GIA — Python dependencies ─────────────────────────────────────────────────
 # pip skips any line whose sys_platform marker does not match your OS, so this
 # one file serves Windows, macOS and Linux. `python setup.py` runs it for you.
 
@@ -139,8 +139,8 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 # tools (pactl / brightnessctl / osascript / systemd), so no extra Python
 # packages are needed there — nothing Windows-specific is ever pulled in.
 
-# ── Plugins from the Academy ──────────────────────────────────────────────────
-# Plugins written for Torvis run here unchanged; these few they use are small
+# ── Plugin extras ─────────────────────────────────────────────────────────────
+# Small packages some plugins use
 # and installed with everything else. (A plugin that needs something more says
 # exactly what to install when it cannot load - core/plugin_loader.)
 sgp4              # Planet Watch: satellite and ISS positions

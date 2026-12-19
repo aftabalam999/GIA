@@ -1,6 +1,6 @@
 """gui/providers_panel.py — ENGINE & PROVIDERS — the panel that chooses what holds the conversation.
 
-Split out of ui.py in Mark LVII; behaviour unchanged."""
+Split out of ui.py; behaviour unchanged."""
 from __future__ import annotations
 
 import json
@@ -886,7 +886,7 @@ class ProvidersOverlay(_HudOverlay):
         w, lay = self._box([head])
         lay.addWidget(self._label(
             "The model that plans, writes and fixes projects when you ask the "
-            "assistant to build something. Saved to Desktop/JarvisProjects.",
+            "assistant to build something. Saved to Desktop/GiaProjects.",
             7, C.TEXT_DIM))
 
         sid = self._coding
@@ -1180,6 +1180,6 @@ class ProvidersOverlay(_HudOverlay):
         return json.dumps([mode, pipe, used], sort_keys=True, default=str)
 
 
-# Mark 58: the HUD frame, as on every other pop-up (gui/overlays._framed).
+# the HUD frame, as on every other pop-up (gui/overlays._framed).
 from gui.overlays import _framed  # noqa: E402
 _framed(ProvidersOverlay)

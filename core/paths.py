@@ -1,15 +1,15 @@
 """
-core/paths.py — where Jarvis keeps its files, under the names plugins use.
+core/paths.py — where GIA keeps its files, under the names plugins use.
 
     from core.paths import data_dir, data, resource, APP_ID
 
-Plugins written for Torvis (the same plugin file runs in both) find their
-storage through these names. Here they mean what Jarvis already does
+Plugins find their
+storage through these names. Here they mean what GIA already does
 everywhere else (memory/config_manager.get_base_dir): the project folder when
 run from source, the folder beside the executable when packaged. Nothing moves:
 this module only names the places that already exist.
 
-Deliberately no override (Torvis reads ASSISTANT_DATA_DIR): every other module
+Deliberately no override (no ASSISTANT_DATA_DIR): every other module
 here works out the same folder by itself, and a plugin writing somewhere else
 than the settings it reads would be two installs in one. To test against a
 clean install, test in a copy of the folder.
@@ -19,8 +19,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-# The program's name on disk and in file names (".jarvis_profiles", "jarvis_screenshot.png").
-APP_ID = "Jarvis"
+# The program's name on disk and in file names (".gia_profiles", "gia_screenshot.png").
+APP_ID = "GIA"
 LEGACY_APP_IDS: tuple[str, ...] = ()
 
 _SOURCE_ROOT = Path(__file__).resolve().parent.parent
