@@ -500,7 +500,7 @@ class View:
     #     Reading the foreground window is right for ACTING: that is where a
     #     click lands. It is wrong for CHECKING, and the difference cost a whole
     #     task. A browser was asked to open a profile page, it opened it
-    #     perfectly, and the check "a window titled fatihmakes exists" was put
+    #     perfectly, and the check "a window titled example exists" was put
     #     to the assistant's own window because that was the one in front. The
     #     answer was no, three times, and the browser was launched again after
     #     each one.
@@ -1267,7 +1267,56 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
 # and leaves the POINTS alone, and converting would put every click at twice
 # its correct offset.
 # ---------------------------------------------------------------------------
-def _scan_mac(pid: int, deadline: float) -> tuple[list[Element], str]:
+# Chromium-based browsers. Electron apps (Slack, Discord, VS Code, Teams,
+# WhatsApp desktop, Notion…) answer AXManualAccessibility; Chrome and its
+# relatives answer AXEnhancedUserInterface. Both are API names, not words of
+# any human language.
+_CHROMIUM_BUNDLE_HINTS = ("chrome", "chromium", "brave", "edgemac", "vivaldi",
+                          "opera", "thebrowser", "arc")
+_WEB_AX_ENABLED: set[int] = set()
+_WEB_AX_SETTLE_S = 0.8
+
+
+def _ensure_web_accessibility(AS: Any, app: Any, pid: int) -> bool:
+    """Ask a Chromium or Electron app to build its web-content tree.
+
+    WHY THIS EXISTS
+        Chrome and every Electron app keep the accessibility tree of the PAGE
+        switched off until something asks for it, and they treat VoiceOver as
+        the only thing that asks. Without this, a scan of Slack returns the
+        window frame and a few toolbar buttons: the people in "Direct messages",
+        the channels and the messages are not in the tree at all. A click by
+        name then has nothing to find, falls back to guessing from a picture,
+        and lands somewhere else.
+
+    Setting the attribute is what VoiceOver does, it is harmless to apps that
+    do not know it (they return an error), and it is done once per process.
+    Returns True the first time it is switched on, because the tree is built
+    asynchronously and the caller should give it a moment.
+    """
+    if not pid or pid in _WEB_AX_ENABLED:
+        return False
+    _WEB_AX_ENABLED.add(pid)
+    enabled = False
+    try:
+        err = AS.AXUIElementSetAttributeValue(app, "AXManualAccessibility", True)
+        enabled = err == 0
+    except Exception:
+        pass
+    try:
+        from AppKit import NSRunningApplication
+        running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        bundle = str(running.bundleIdentifier() or "").lower() if running else ""
+        if any(h in bundle for h in _CHROMIUM_BUNDLE_HINTS):
+            err = AS.AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface", True)
+            enabled = enabled or err == 0
+    except Exception:
+        pass
+    return enabled
+
+
+def _scan_mac(pid: int, deadline: float,
+              max_elements: int = MAX_ELEMENTS) -> tuple[list[Element], str]:
     import ApplicationServices as AS
 
     if not AS.AXIsProcessTrusted():
@@ -1280,11 +1329,29 @@ def _scan_mac(pid: int, deadline: float) -> tuple[list[Element], str]:
     if app is None:
         raise RuntimeError("the frontmost application exposes no accessibility tree")
 
+    if _ensure_web_accessibility(AS, app, pid):
+        time.sleep(min(_WEB_AX_SETTLE_S, max(0.0, deadline - time.monotonic() - 0.3)))
+
     out: list[Element] = []
     title = ""
-    frontier: list[tuple[Any, int]] = [(app, 0)]
+    # THE FOCUSED WINDOW FIRST, THE MENU BAR LAST
+    #     The walk is breadth-first and capped. Started at the application, its
+    #     first few hundred elements were the menu bar's every item - File,
+    #     Edit, View and all their entries - and a web app's sidebar, which
+    #     sits twenty levels down, was never reached before the cap. The window
+    #     the user is looking at is what a click is about.
+    frontier: list[tuple[Any, int]] = []
+    focused = _ax_attr(AS, app, "AXFocusedWindow") or _ax_attr(AS, app, "AXMainWindow")
+    if focused is not None:
+        frontier.append((focused, 1))
+        rest = [c for c in _ax_children(AS, app) if c != focused]
+        roles = [str(_ax_attr(AS, c, "AXRole") or "") for c in rest]
+        frontier += [(c, 1) for c, r in zip(rest, roles) if r != "AXMenuBar"]
+        frontier += [(c, 1) for c, r in zip(rest, roles) if r == "AXMenuBar"]
+    else:
+        frontier.append((app, 0))
 
-    while frontier and len(out) < MAX_ELEMENTS:
+    while frontier and len(out) < max_elements:
         if time.monotonic() > deadline:
             if out:
                 raise PartialScan(out, title)
@@ -2619,7 +2686,8 @@ def missing_packages() -> list[str]:
     return out
 
 
-def look(*, budget_s: float = SCAN_BUDGET_S, allow_ocr: bool = True) -> View:
+def look(*, budget_s: float = SCAN_BUDGET_S, allow_ocr: bool = True,
+         max_elements: int = MAX_ELEMENTS) -> View:
     """Read the screen. Never raises.
 
     The accessibility tree is tried first on every platform. If it is absent,
@@ -2688,7 +2756,7 @@ def look(*, budget_s: float = SCAN_BUDGET_S, allow_ocr: bool = True) -> View:
                     elements = _scan_windows(handle, scale, deadline)
                 elif _OS == "mac" and _HAS_PYOBJC and pid:
                     view.source = "ax"
-                    elements, ax_title = _scan_mac(pid, deadline)
+                    elements, ax_title = _scan_mac(pid, deadline, max_elements)
                     if ax_title and not view.title:
                         view.title = ax_title
                 elif _OS == "linux" and _HAS_ATSPI:
