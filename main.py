@@ -110,6 +110,11 @@ PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
 LIVE_MODEL          = "models/gemini-3.1-flash-live-preview"
 CHANNELS            = 1
 SEND_SAMPLE_RATE    = 16000 
+# A microphone that delivers no audio for this long is treated as dead and
+# another input is tried (see _listen_audio). Real devices call back every
+# 64 ms at 16 kHz / 1024 frames, so 3 s of nothing is not a quiet room.
+MIC_SILENT_S        = 3.0
+MIC_RETRY_S         = 10.0
 RECEIVE_SAMPLE_RATE = 24000
 CHUNK_SIZE          = 1024
 
@@ -1812,6 +1817,9 @@ class GiaLive:
         loop = asyncio.get_event_loop()
 
         def callback(indata, frames, time_info, status):
+            # Proof the device is delivering audio at all; the watchdog below
+            # switches microphones when this stops. First, before any return.
+            self._mic_last_cb = time.monotonic()
             # Locked (core/inputlock): this computer's microphone is not
             # listened to at all - not even for the wake word.
             if inputlock.held():
@@ -1923,10 +1931,74 @@ class GiaLive:
                 )
                 _mic_stream = _open_mic(None)
 
-            with _mic_stream:
-                print("[GIA] 🎤 Mic stream open")
-                while True:
-                    await asyncio.sleep(0.1)
+            # ── Silent-microphone watchdog ──────────────────────────────────
+            # A microphone can open without any error and then deliver no audio
+            # at all (seen with USB EarPods that had wedged): the callback never
+            # runs, nothing reaches Gemini, and the user just sees GIA ignore
+            # them. If no audio arrives for MIC_SILENT_S, try the next input
+            # device and say so; with none left, retry them all a little later.
+            def _dev_index(dev):
+                if dev is not None:
+                    return dev
+                try:
+                    return sd.default.device[0]
+                except Exception:
+                    return None
+
+            def _dev_name(idx):
+                try:
+                    return sd.query_devices(idx)["name"]
+                except Exception:
+                    return "the microphone"
+
+            def _next_input(tried):
+                try:
+                    for i, d in enumerate(sd.query_devices()):
+                        if (d["max_input_channels"] > 0 and i not in tried
+                                and not audio_devices._is_pseudo(d["name"])):
+                            return i
+                except Exception:
+                    pass
+                return None
+
+            cur_idx = _dev_index(_mic_dev)
+            tried = {cur_idx}
+            warned_none = False
+            while True:
+                self._mic_last_cb = time.monotonic()
+                with _mic_stream:
+                    print(f"[GIA] 🎤 Mic stream open ({_dev_name(cur_idx)})")
+                    while time.monotonic() - self._mic_last_cb < MIC_SILENT_S:
+                        await asyncio.sleep(0.25)
+                silent_name = _dev_name(cur_idx)
+                print(f"[GIA] ⚠️  Mic '{silent_name}' sent no audio for "
+                      f"{MIC_SILENT_S:.0f}s")
+                stream = None
+                while stream is None:
+                    nxt = _next_input(tried)
+                    if nxt is None:
+                        if not warned_none:
+                            self.ui.write_log(
+                                f"SYS: Microphone '{silent_name}' is sending no sound "
+                                f"and no other microphone works. Re-plug it or pick "
+                                f"another in SETUP."
+                            )
+                            warned_none = True
+                        await asyncio.sleep(MIC_RETRY_S)
+                        tried = set()          # devices may have come back
+                        continue
+                    tried.add(nxt)
+                    try:
+                        stream = _open_mic(nxt)
+                    except Exception as _e:
+                        print(f"[GIA] ⚠️  Mic '{_dev_name(nxt)}' failed: {_e}")
+                if nxt != cur_idx:
+                    self.ui.write_log(
+                        f"SYS: Microphone '{silent_name}' is sending no sound — "
+                        f"switched to '{_dev_name(nxt)}'."
+                    )
+                    warned_none = False
+                cur_idx, _mic_stream = nxt, stream
         except Exception as e:
             print(f"[GIA] ❌ Mic: {e}")
             raise
