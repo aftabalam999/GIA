@@ -1951,25 +1951,55 @@ class GiaLive:
                 except Exception:
                     return "the microphone"
 
-            def _next_input(tried):
+            # Virtual and loopback inputs call back with silence (or, for
+            # Stereo Mix, with GIA's own voice), so the watchdog must never
+            # "switch" to one and call that a fix.
+            _VIRTUAL_MICS = ("zoom", "teams", "blackhole", "loopback",
+                             "soundflower", "stereo mix", "what u hear",
+                             "virtual", "aggregate", "multi-output", "cable output",
+                             "voicemeeter", "obs", "krisp")
+
+            def _next_input(tried_names):
+                """Next physical input not tried yet in this silent episode.
+                By NAME: on Windows the same mic appears once per host API."""
                 try:
                     for i, d in enumerate(sd.query_devices()):
-                        if (d["max_input_channels"] > 0 and i not in tried
-                                and not audio_devices._is_pseudo(d["name"])):
+                        nm = d["name"]
+                        low = nm.lower()
+                        if (d["max_input_channels"] > 0 and nm not in tried_names
+                                and not audio_devices._is_pseudo(nm)
+                                and not any(v in low for v in _VIRTUAL_MICS)):
                             return i
                 except Exception:
                     pass
                 return None
 
+            async def _close(stream):
+                # Off the event loop: closing a wedged device can block, and
+                # that would stall the whole voice session.
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(stream.close), 3)
+                except Exception as _e:
+                    print(f"[GIA] ⚠️  Mic close: {_e}")
+
             cur_idx = _dev_index(_mic_dev)
-            tried = {cur_idx}
+            tried = {_dev_name(cur_idx)}
+            announced = {_dev_name(cur_idx)}  # said this episode (the first is known)
             warned_none = False
             while True:
-                self._mic_last_cb = time.monotonic()
-                with _mic_stream:
+                opened_at = self._mic_last_cb = time.monotonic()
+                try:
+                    _mic_stream.start()
                     print(f"[GIA] 🎤 Mic stream open ({_dev_name(cur_idx)})")
                     while time.monotonic() - self._mic_last_cb < MIC_SILENT_S:
                         await asyncio.sleep(0.25)
+                finally:
+                    await _close(_mic_stream)
+                if self._mic_last_cb > opened_at:
+                    # It worked for a while: this is a new silent episode, so
+                    # everything may be tried and said again.
+                    tried = {_dev_name(cur_idx)}
+                    announced, warned_none = {_dev_name(cur_idx)}, False
                 silent_name = _dev_name(cur_idx)
                 print(f"[GIA] ⚠️  Mic '{silent_name}' sent no audio for "
                       f"{MIC_SILENT_S:.0f}s")
@@ -1987,17 +2017,18 @@ class GiaLive:
                         await asyncio.sleep(MIC_RETRY_S)
                         tried = set()          # devices may have come back
                         continue
-                    tried.add(nxt)
+                    tried.add(_dev_name(nxt))
                     try:
                         stream = _open_mic(nxt)
                     except Exception as _e:
                         print(f"[GIA] ⚠️  Mic '{_dev_name(nxt)}' failed: {_e}")
-                if nxt != cur_idx:
+                new_name = _dev_name(nxt)
+                if new_name != silent_name and new_name not in announced:
                     self.ui.write_log(
                         f"SYS: Microphone '{silent_name}' is sending no sound — "
-                        f"switched to '{_dev_name(nxt)}'."
+                        f"switched to '{new_name}'."
                     )
-                    warned_none = False
+                    announced.add(new_name)
                 cur_idx, _mic_stream = nxt, stream
         except Exception as e:
             print(f"[GIA] ❌ Mic: {e}")
