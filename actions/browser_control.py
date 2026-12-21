@@ -8,8 +8,11 @@ import os
 import platform
 import shutil
 import subprocess
+import re
 import threading
+import time
 import webbrowser
+from urllib.parse import urlparse
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -501,6 +504,131 @@ def _native_outcome(name: str, url: str) -> str:
         browser=name, url=url, browser_running=running)
 
 
+# ── macOS: read back what the browser is actually showing ──────────────────
+# A browser does not report back to whoever handed it an address — but on a
+# Mac it answers AppleScript, so the address, title and loading state of the
+# tab in front can be read. That turns "handed it over, not confirmed" into
+# "YouTube is open (youtube.com)" or "it shows a 'site can't be reached' page".
+# Firefox has no such dictionary; it stays unverified.
+_MAC_SCRIPTABLE = {"chrome", "edge", "brave", "vivaldi", "opera", "operagx", "safari"}
+_PAGE_TIMEOUT = 15.0
+_ERROR_TITLES = ("can’t be reached", "can't be reached", "not available",
+                 "page not found", "404", "no internet", "is not responding",
+                 "err_", "problem loading page", "server not found")
+
+
+def _mac_read_tab(name: str):
+    """(url, title, loading) of the front tab, or a string saying why not."""
+    app = _MAC_APP_NAMES.get(name)
+    if not app or name not in _MAC_SCRIPTABLE:
+        return "this browser cannot be asked what it shows"
+    if name == "safari":
+        body = ('return (URL of current tab of front window) & linefeed & '
+                '(name of current tab of front window) & linefeed & "false"')
+    else:
+        body = ('return (URL of active tab of front window) & linefeed & '
+                '(title of active tab of front window) & linefeed & '
+                '(loading of active tab of front window)')
+    script = (f'tell application "{app}" to if (count of windows) > 0 then '
+              + body)
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True,
+                           text=True, timeout=5)
+    except Exception as exc:
+        return f"asking the browser failed ({exc})"
+    if r.returncode != 0:
+        err = (r.stderr or "").strip()
+        if "-1743" in err or "not allowed" in err.lower():
+            return ("macOS has not allowed GIA to read the browser's tabs - allow "
+                    "it once under System Settings > Privacy & Security > Automation")
+        return f"the browser did not answer ({err[:120]})"
+    parts = (r.stdout or "").rstrip("\n").split("\n")
+    if len(parts) < 2 or not parts[0]:
+        return "the browser has no window open"
+    return parts[0], parts[1], (parts[2].strip().lower() == "true" if len(parts) > 2 else False)
+
+
+def _host(u: str) -> str:
+    h = (urlparse(u if "://" in u else "https://" + u).netloc or "").lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def _unreachable(url: str) -> str:
+    """Why a site cannot be reached, or '' if it answers. Used only when the tab
+    gives no other sign: Chrome titles its "This site can't be reached" page
+    with the bare address, which otherwise reads exactly like a loaded page."""
+    import socket
+    import urllib.request
+    host = urlparse(url if "://" in url else "https://" + url).hostname or ""
+    if not host:
+        return ""
+    try:
+        socket.getaddrinfo(host, 443)
+    except Exception:
+        return f"the address {host} does not exist (no such site)"
+    try:
+        req = urllib.request.Request(url if "://" in url else "https://" + url,
+                                     method="HEAD",
+                                     headers={"User-Agent": "Mozilla/5.0"})
+        urllib.request.urlopen(req, timeout=6)
+    except urllib.error.HTTPError:
+        return ""                       # it answered, even if with an error code
+    except Exception as exc:
+        return f"{host} is not responding ({type(exc).__name__})"
+    return ""
+
+
+def _mac_verify_page(name: str, url: str) -> Optional[str]:
+    """Wait for the requested page in the browser in front and say what it
+    really shows. None when it cannot be asked (not a Mac, not scriptable)."""
+    if _OS != "Darwin" or not url or name not in _MAC_SCRIPTABLE:
+        return None
+    want = _host(url)
+    deadline = time.monotonic() + _PAGE_TIMEOUT
+    last = None
+    settled = 0          # consecutive reads on the site and not loading
+    while time.monotonic() < deadline:
+        tab = _mac_read_tab(name)
+        if isinstance(tab, str):
+            if "not allowed" in tab:
+                return outcome.unverified("browser_control", tab, browser=name, url=url)
+            last = tab
+        else:
+            last = tab
+            cur, title, loading = tab
+            have = _host(cur)
+            on_site = bool(want) and (have == want or have.endswith("." + want)
+                                      or want.endswith("." + have))
+            if not loading and any(e in title.lower() for e in _ERROR_TITLES):
+                return outcome.failed(
+                    "browser_control",
+                    f"the browser shows an error page: {title!r}",
+                    browser=name, url=cur, requested=url)
+            settled = settled + 1 if (on_site and not loading) else 0
+            if settled >= 2:
+                if title.strip().lower() in (have, "www." + have, cur.lower()):
+                    why = _unreachable(cur)
+                    if why:
+                        return outcome.failed("browser_control", why,
+                                              browser=name, url=cur)
+                return outcome.done("browser_control", browser=name, url=cur,
+                                    title=title, verified=True)
+        time.sleep(0.4)
+    if isinstance(last, tuple):
+        cur, title, loading = last
+        if loading and _host(cur) == want:
+            return outcome.unverified(
+                "browser_control",
+                f"the page is still loading after {int(_PAGE_TIMEOUT)} seconds",
+                browser=name, url=cur, title=title)
+        return outcome.unverified(
+            "browser_control",
+            f"the browser is showing {cur} ({title!r}), not the requested address",
+            browser=name, url=cur, title=title, requested=url)
+    return outcome.unverified("browser_control", last or "the page could not be read",
+                              browser=name, url=url)
+
+
 def _open_native(url: str, browser_name: Optional[str]) -> str:
     """
     Opens the user's REAL browser normally — with their own profile,
@@ -529,7 +657,7 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
                 cmd = ["open", "-a", app] + ([url] if url else [])
                 try:
                     subprocess.run(cmd, check=True, timeout=10)
-                    return _native_outcome(name, url)
+                    return _mac_verify_page(name, url) or _native_outcome(name, url)
                 except Exception as e:
                     print(f"[Browser] 'open -a {app}' failed ({e}), trying binary…")
 
@@ -562,6 +690,9 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
             os.startfile(url)                       # ShellExecute → default browser
         elif _OS == "Darwin":
             subprocess.run(["open", url], check=True, timeout=10)
+            checked = _mac_verify_page(_detect_default_browser(), url)
+            if checked:
+                return checked
         else:
             subprocess.Popen(
                 ["xdg-open", url],
@@ -1458,8 +1589,10 @@ TOOL = {
         "differs from what was asked for the site redirected and the user "
         "should be told. 'unverified' means the address was handed to a browser "
         "that does not report back: whether the page loaded, redirected or does "
-        "not exist is unknown, so say it was opened but NOT confirmed and never "
-        "that the page is up. 'failed' means nothing happened."
+        "not exist is unknown, so look with screen_process yourself before "
+        "saying anything about it - never ask the user to check, and never "
+        "say the page is up until you have seen it. 'failed' means it did not "
+        "happen; the reason says why."
     ),
     "brief": (
         "Controls the web browser: open a URL, navigate, click, read the page."
