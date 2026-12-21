@@ -145,7 +145,9 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
 # Gemini Live prebuilt voices. Names are proper nouns — identical in every
 # language, so this list is safe to show verbatim in any locale.
 AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
-DEFAULT_VOICE    = "Charon"
+# GIA speaks with a female voice unless the user picks another (Kore and
+# Aoede are the female voices here; Charon, Puck and Fenrir are male).
+DEFAULT_VOICE    = "Kore"
 
 
 def get_voice() -> str:
