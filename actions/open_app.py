@@ -310,7 +310,9 @@ def _in_front(spoken: str) -> Optional[str]:
     if not pid:
         return None
     for m in appidentity.running(spoken, include_self=True):
-        if m.pid == pid:
+        # A title-only match is a window ABOUT the app (a browser tab titled
+        # "Download Visual Studio Code"), not the app.
+        if m.pid == pid and m.score > appidentity._TITLE_ONLY + appidentity._HAS_WINDOW:
             return m.label
     return None
 
@@ -392,6 +394,10 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
 
         if shown is not None:
             _log(player, f"{get_assistant_name()}: {shown} is open.")
+            # The user heard "opening"; now confirm it, so the task ends with
+            # a "done" rather than silence.
+            _say(player, "Tell the user, in one short sentence in their own "
+                         f"language: done - {shown} is open.")
             return
 
         trouble = _diagnose(spoken, requested) + ". It is NOT open"
@@ -421,7 +427,13 @@ _SEARCH_ROOTS = ("Desktop", "Documents", "Downloads", "")
 
 
 def _fold_name(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+    """Case, spaces and punctuation removed - letters of ANY script kept, so a
+    Hindi folder name is not folded to nothing (and then matched by anything)."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", text or "").casefold()
+    # Letters, digits and combining marks (Devanagari vowel signs are marks;
+    # dropping them would make different words fold the same).
+    return "".join(c for c in t if unicodedata.category(c)[0] in "LNM")
 
 
 def _resolve_path(raw: str):
@@ -435,7 +447,11 @@ def _resolve_path(raw: str):
     if not raw:
         return None, "no file or folder was given"
     p = Path(os.path.expanduser(raw))
-    if p.exists():
+    # Only a full path or ~ is taken as it stands. A bare or relative name is
+    # looked up in the usual places: taken relative to the working directory
+    # (this program's own folder) "reports" opened GIA's reports, not the
+    # user's ~/Desktop/reports.
+    if p.is_absolute() and p.exists():
         p = p.resolve()
         # The name as it is on disk: macOS matches "U Project" to "U project".
         try:
@@ -449,6 +465,12 @@ def _resolve_path(raw: str):
     want = _fold_name(name)
     home = Path.home()
     roots = [home / r if r else home for r in _SEARCH_ROOTS]
+    # "GIA-AI/README.md": a path below one of the usual places.
+    if not p.is_absolute() and len(p.parts) > 1:
+        for root in roots:
+            cand = root / p
+            if cand.exists():
+                return _resolve_path(str(cand))
     if p.parent != Path(".") and p.parent.exists():
         roots.insert(0, p.parent)
     exact, partial, seen = [], [], []
@@ -463,6 +485,8 @@ def _resolve_path(raw: str):
             seen.append(e.name)
             f = _fold_name(e.name)
             f_stem = _fold_name(e.stem)
+            if not f:
+                continue
             if want and (f == want or f_stem == want):
                 exact.append(e)
             elif want and len(want) >= 4 and (want in f or f in want):
@@ -518,7 +542,7 @@ def _app_window_titles(app_name: str, cli: Optional[str]) -> list[str]:
     if cli:
         try:
             r = subprocess.run([cli, "--status"], capture_output=True, text=True,
-                               timeout=12)
+                               timeout=5)
             titles += re.findall(r"window \[\d+\] \((.*)\)", r.stdout or "")
         except Exception as exc:
             print(f"[open_app] {cli} --status: {exc}")
@@ -533,9 +557,17 @@ def _app_window_titles(app_name: str, cli: Optional[str]) -> list[str]:
     return list(dict.fromkeys(titles))
 
 
+def _title_parts(title: str) -> list[str]:
+    return [_fold_name(x) for x in re.split(r"\s+[—–\-|]\s+", title or "")]
+
+
 def _shows(titles: list[str], target) -> bool:
-    want = _fold_name(target.name)
-    return bool(want) and any(want in _fold_name(t) for t in titles)
+    """A window title has the target as a whole part: "readme.md — NeuGo",
+    "Welcome — U project". Whole parts, because a substring let a folder
+    called "code" match every "… — Visual Studio Code" window. The name
+    without its extension counts too (Pages and Word drop it)."""
+    names = {_fold_name(target.name), _fold_name(target.stem)} - {""}
+    return any(names & set(_title_parts(t)) for t in titles)
 
 
 def _open_path_once(app_name: str, target, cli: Optional[str], first: bool,
@@ -558,7 +590,7 @@ def _open_path_once(app_name: str, target, cli: Optional[str], first: bool,
         ways.reverse()
     for argv in ways:
         try:
-            r = subprocess.run(argv, capture_output=True, timeout=20)
+            r = subprocess.run(argv, capture_output=True, timeout=10)
             if r.returncode == 0:
                 return True
             print(f"[open_app] {argv[0]} -> {r.returncode}: "
@@ -599,7 +631,7 @@ def _open_path(player, spoken: str, raw_path: str) -> str:
         _log(player, f"{get_assistant_name()}: {target.name} is open in {spoken}.")
         return outcome.done("open_app", app=spoken, opened=kind, path=str(target),
                             window=next(t for t in titles
-                                        if _fold_name(target.name) in _fold_name(t)),
+                                        if _shows([t], target)),
                             verified=True)
 
     def _second_try():
@@ -715,7 +747,9 @@ def open_app(parameters=None, response=None, player=None,
         # is why failing all of these falls through to the launcher rather than
         # reporting failure. Typing the name into the Start Menu raises a
         # running Store app, and that is the path that ends up serving them.
-        for candidate in existing[:8]:
+        # macOS checks each raise (_front_or_not_mac), so try fewer there:
+        # helper processes share the name and none of them has the window.
+        for candidate in existing[:3 if _SYSTEM == "Darwin" else 8]:
             if appidentity.focus(candidate) and _front_or_not_mac(spoken):
                 _log(player, f"{get_assistant_name()}: {candidate.label} brought to the front.")
                 return _then_screen_agent(outcome.done(

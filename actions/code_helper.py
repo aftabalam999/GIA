@@ -121,10 +121,13 @@ def _replace_file(path: Path, new_content: str, label: str) -> tuple[bool, str]:
         backup = _backup(path)
     except Exception as e:
         return False, f"Could not make a backup first ({e}), so nothing was changed."
-    tmp = path.with_name(f".{path.name}.gia-tmp")
+    # Through a symlink to the real file, so the link stays a link.
+    real = path.resolve()
+    tmp = real.with_name(f".{real.name}.gia-tmp")
     try:
         tmp.write_text(new_content, encoding="utf-8")
-        os.replace(tmp, path)
+        shutil.copymode(real, tmp)      # keep +x on a script, and the rest
+        os.replace(tmp, real)
     except Exception as e:
         try:
             tmp.unlink()

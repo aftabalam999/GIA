@@ -512,9 +512,14 @@ def _native_outcome(name: str, url: str) -> str:
 # Firefox has no such dictionary; it stays unverified.
 _MAC_SCRIPTABLE = {"chrome", "edge", "brave", "vivaldi", "opera", "operagx", "safari"}
 _PAGE_TIMEOUT = 15.0
-_ERROR_TITLES = ("can’t be reached", "can't be reached", "not available",
-                 "page not found", "404", "no internet", "is not responding",
-                 "err_", "problem loading page", "server not found")
+# Titles browsers and servers give an ERROR page - matched at the START of the
+# title only. A substring test flagged a search for "error 404 fix" as an
+# error page, because the results page is titled with the query.
+_ERROR_TITLE = re.compile(
+    r"^\s*(404\b|403\b|500\b|502\b|503\b|page not found|not found\b|"
+    r"this site can.t be reached|this page isn.t working|problem loading page|"
+    r"server not found|failed to open page|err_|no internet|"
+    r"hmm[,.]? can.t reach this page)", re.IGNORECASE)
 
 
 def _mac_read_tab(name: str):
@@ -556,34 +561,49 @@ def _host(u: str) -> str:
 def _unreachable(url: str) -> str:
     """Why a site cannot be reached, or '' if it answers. Used only when the tab
     gives no other sign: Chrome titles its "This site can't be reached" page
-    with the bare address, which otherwise reads exactly like a loaded page."""
+    with the bare address, which otherwise reads exactly like a loaded page.
+
+    A plain TCP connection, no TLS: an interpreter without certificates must
+    not turn a working site into "not responding"."""
     import socket
-    import urllib.request
-    host = urlparse(url if "://" in url else "https://" + url).hostname or ""
+    parsed = urlparse(url if "://" in url else "https://" + url)
+    host = parsed.hostname or ""
     if not host:
         return ""
+    port = parsed.port or (80 if parsed.scheme == "http" else 443)
     try:
-        socket.getaddrinfo(host, 443)
+        socket.getaddrinfo(host, port)
     except Exception:
         return f"the address {host} does not exist (no such site)"
     try:
-        req = urllib.request.Request(url if "://" in url else "https://" + url,
-                                     method="HEAD",
-                                     headers={"User-Agent": "Mozilla/5.0"})
-        urllib.request.urlopen(req, timeout=6)
-    except urllib.error.HTTPError:
-        return ""                       # it answered, even if with an error code
+        socket.create_connection((host, port), timeout=4).close()
     except Exception as exc:
         return f"{host} is not responding ({type(exc).__name__})"
     return ""
 
 
-def _mac_verify_page(name: str, url: str) -> Optional[str]:
+def _mac_tab_before(name: Optional[str]):
+    """The front tab's address before we open anything, so a redirect away from
+    the requested host can still be recognised as our page."""
+    if _OS != "Darwin" or not name or name not in _MAC_SCRIPTABLE:
+        return None
+    tab = _mac_read_tab(name)
+    return (tab[0], tab[1]) if isinstance(tab, tuple) else None
+
+
+def _mac_verify_page(name: str, url: str, before=None) -> Optional[str]:
     """Wait for the requested page in the browser in front and say what it
-    really shows. None when it cannot be asked (not a Mac, not scriptable)."""
+    really shows. None when it cannot be asked (not a Mac, not scriptable).
+
+    A site that redirects (gmail.com -> mail.google.com) lands on another host:
+    once the front tab has moved away from what it showed before and settled on
+    a page that is not an error, that page is ours, reported with the address
+    it ended up at."""
     if _OS != "Darwin" or not url or name not in _MAC_SCRIPTABLE:
         return None
     want = _host(url)
+    before_url, before_title = before if before else (None, None)
+    saw_loading = False      # the tab navigated at least once since we asked
     deadline = time.monotonic() + _PAGE_TIMEOUT
     last = None
     settled = 0          # consecutive reads on the site and not loading
@@ -596,23 +616,39 @@ def _mac_verify_page(name: str, url: str) -> Optional[str]:
         else:
             last = tab
             cur, title, loading = tab
+            saw_loading = saw_loading or loading
             have = _host(cur)
             on_site = bool(want) and (have == want or have.endswith("." + want)
                                       or want.endswith("." + have))
-            if not loading and any(e in title.lower() for e in _ERROR_TITLES):
+            moved = bool(before_url) and cur != before_url and not cur.startswith(
+                ("about:", "chrome://newtab", "edge://newtab"))
+            # Still the page from before we opened anything, and that is not
+            # the one asked for: the new page has not arrived yet. Without this
+            # an old YouTube tab answered "done" for a new YouTube address.
+            # A tab seen loading, or with a new title, did navigate - even if a
+            # redirect brought it back to the same address.
+            stale = (bool(before_url) and cur == before_url
+                     and title == before_title and not saw_loading
+                     and cur.rstrip("/") != _normalize_url(url).rstrip("/"))
+            ours = (on_site or moved) and not stale
+            if ours and not loading and _ERROR_TITLE.search(title):
                 return outcome.failed(
                     "browser_control",
                     f"the browser shows an error page: {title!r}",
                     browser=name, url=cur, requested=url)
-            settled = settled + 1 if (on_site and not loading) else 0
-            if settled >= 2:
+            settled = settled + 1 if (ours and not loading) else 0
+            if settled >= (2 if on_site else 4):
                 if title.strip().lower() in (have, "www." + have, cur.lower()):
                     why = _unreachable(cur)
                     if why:
                         return outcome.failed("browser_control", why,
                                               browser=name, url=cur)
+                if on_site:
+                    return outcome.done("browser_control", browser=name, url=cur,
+                                        title=title, verified=True)
                 return outcome.done("browser_control", browser=name, url=cur,
-                                    title=title, verified=True)
+                                    title=title, verified=True,
+                                    redirected_from=url)
         time.sleep(0.4)
     if isinstance(last, tuple):
         cur, title, loading = last
@@ -656,8 +692,10 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
             if app:
                 cmd = ["open", "-a", app] + ([url] if url else [])
                 try:
+                    before = _mac_tab_before(name) if url else None
                     subprocess.run(cmd, check=True, timeout=10)
-                    return _mac_verify_page(name, url) or _native_outcome(name, url)
+                    return (_mac_verify_page(name, url, before)
+                            or _native_outcome(name, url))
                 except Exception as e:
                     print(f"[Browser] 'open -a {app}' failed ({e}), trying binary…")
 
@@ -689,8 +727,10 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
         if _OS == "Windows":
             os.startfile(url)                       # ShellExecute → default browser
         elif _OS == "Darwin":
+            default = _detect_default_browser()
+            before = _mac_tab_before(default)
             subprocess.run(["open", url], check=True, timeout=10)
-            checked = _mac_verify_page(_detect_default_browser(), url)
+            checked = _mac_verify_page(default, url, before)
             if checked:
                 return checked
         else:
