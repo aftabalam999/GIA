@@ -57,6 +57,7 @@ _SYSTEM = platform.system()          # "Windows" | "Darwin" | "Linux"
 # of a second, a game launcher can take ten, and a limit that suits the first
 # reports the second as broken.
 _LAUNCH_TIMEOUT = 12.0
+_RETRY_TIMEOUT  = 15.0   # the second, longer wait after relaunching
 
 # Nothing here is a keyword list. The Start-Menu / Spotlight fallback types the
 # name and presses Enter, which is what a person does, and works in every
@@ -166,7 +167,13 @@ def _launch_windows(app_name: str) -> bool:
     return _last_resort(app_name)
 
 
+# What the last macOS launch attempt said when it failed — the system's own
+# words ("Unable to find application named 'X'"), kept for the diagnosis.
+_last_mac_error = ""
+
+
 def _launch_macos(app_name: str) -> bool:
+    global _last_mac_error
     for candidate in (app_name, f"{app_name}.app"):
         try:
             result = subprocess.run(
@@ -174,8 +181,11 @@ def _launch_macos(app_name: str) -> bool:
             )
             if result.returncode == 0:
                 return True
-        except Exception:
-            pass
+            err = (result.stderr or b"").decode("utf-8", "replace").strip()
+            if err:
+                _last_mac_error = err.splitlines()[0][:200]
+        except Exception as exc:
+            _last_mac_error = str(exc)[:200]
 
     binary = shutil.which(app_name) or shutil.which(app_name.lower())
     if binary:
@@ -289,6 +299,57 @@ def _say(player, instruction: str) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 #  Launch + verify, off the conversation's thread
 # ─────────────────────────────────────────────────────────────────────────────
+def _in_front(spoken: str) -> Optional[str]:
+    """macOS: the app's name if an application answering to `spoken` is the
+    one in front. A running app that `open -a` brought forward starts no new
+    process, so "a new process appeared" alone missed every app that was
+    already open — VS Code was on screen while this reported it was not."""
+    if _SYSTEM != "Darwin":
+        return None
+    name, pid = appidentity.mac_frontmost()
+    if not pid:
+        return None
+    for m in appidentity.running(spoken, include_self=True):
+        if m.pid == pid:
+            return m.label
+    return None
+
+
+def _confirm(spoken: str, before: set[int], timeout: float):
+    """Wait until the app is really there: a new process answering to the name,
+    or (macOS) the app in front. Returns its label, or None."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        front = _in_front(spoken)
+        if front:
+            return front
+        appeared = appidentity.wait_for_launch(spoken, before, timeout=0.5)
+        if appeared is not None:
+            return appeared.label
+    return None
+
+
+def _diagnose(spoken: str, requested: bool) -> str:
+    """Why an app did not come up, from what can actually be checked."""
+    running = appidentity.running(spoken, include_self=True)
+    if running:
+        return (f"{spoken} is running (as {running[0].label}) but its window "
+                f"could not be brought to the front - it may be minimised, on "
+                f"another desktop, or still loading")
+    if not requested:
+        near = installed_apps.closest(spoken)
+        why = (f"nothing on this system answers to the name {spoken!r}, so it "
+               f"is probably not installed under that name")
+        if _SYSTEM == "Darwin" and _last_mac_error:
+            why += f" (macOS said: {_last_mac_error})"
+        if near:
+            why += f"; the closest installed programs are: {', '.join(near)}"
+        return f"{spoken} could not be started - {why}"
+    return (f"{spoken} was started but no window appeared within "
+            f"{int(_LAUNCH_TIMEOUT + _RETRY_TIMEOUT)} seconds, even after a "
+            f"second try - it may have crashed on start or be stuck loading")
+
+
 def _launch_and_verify(player, spoken: str, launcher_name: str,
                        before: set[int]) -> None:
     """The part that takes seconds. Speaks ONLY when something needs saying.
@@ -296,29 +357,44 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
     Silence means it worked: the window is on the user's screen and a second
     announcement over the top of it is noise — the same reasoning
     whatsapp_call.py applies to a phone that is already ringing.
+
+    Checked, then retried once, then explained: a launch that cannot be
+    confirmed is tried again under every name the system knows the app by
+    and given longer, and only then reported, with the reason that can be
+    seen (not installed, running but hidden, started but never showed).
     """
     try:
         launcher = _LAUNCHERS[_SYSTEM]
-        requested = launcher(launcher_name)
-        if not requested and launcher_name.lower() != spoken.lower():
-            requested = launcher(spoken)
+        names = [launcher_name]
+        listed = installed_apps.find(spoken)
+        for alt in (spoken, getattr(listed, "name", "")):
+            if alt and alt.lower() not in (n.lower() for n in names):
+                names.append(alt)
 
-        appeared = appidentity.wait_for_launch(
-            spoken, before, timeout=_LAUNCH_TIMEOUT
-        )
-        if appeared is not None:
-            _log(player, f"{get_assistant_name()}: {appeared.label} is open.")
+        requested = launcher(names[0])
+        if not requested and len(names) > 1:
+            requested = launcher(names[1])
+
+        # Refused outright (macOS: "Unable to find application"): nothing is
+        # coming, so a short look instead of the full wait, and no retry.
+        shown = _confirm(spoken, before, _LAUNCH_TIMEOUT if requested else 2.0)
+        if shown is None and requested:
+            # Second try: every name again (a launcher that "succeeded" can
+            # still have opened nothing), and more time for a slow app.
+            print(f"[open_app] {spoken!r} not confirmed after "
+                  f"{int(_LAUNCH_TIMEOUT)}s - trying again")
+            _log(player, f"{get_assistant_name()}: {spoken} not up yet - trying again…")
+            for name in names:
+                if launcher(name):
+                    requested = True
+                    break
+            shown = _confirm(spoken, before, _RETRY_TIMEOUT)
+
+        if shown is not None:
+            _log(player, f"{get_assistant_name()}: {shown} is open.")
             return
 
-        if not requested:
-            trouble = (f"{spoken} could not be started - nothing on this system "
-                       f"answers to that name, so it may not be installed")
-        else:
-            trouble = (f"{spoken} was asked to start but no new application "
-                       f"appeared within {int(_LAUNCH_TIMEOUT)} seconds, so it "
-                       f"is NOT confirmed open - it may be slow to load, or not "
-                       f"installed under that name")
-
+        trouble = _diagnose(spoken, requested) + ". It is NOT open"
         _log(player, f"{get_assistant_name()}: {trouble}")
         _say(player, "Tell the user, in one short sentence in their own "
                      f"language: {trouble}")
@@ -417,7 +493,7 @@ def open_app(parameters=None, response=None, player=None,
         # reporting failure. Typing the name into the Start Menu raises a
         # running Store app, and that is the path that ends up serving them.
         for candidate in existing[:8]:
-            if appidentity.focus(candidate):
+            if appidentity.focus(candidate) and _front_or_not_mac(spoken):
                 _log(player, f"{get_assistant_name()}: {candidate.label} brought to the front.")
                 return _then_screen_agent(outcome.done(
                     "open_app", app=spoken, matched=candidate.label,
@@ -457,6 +533,18 @@ def open_app(parameters=None, response=None, player=None,
     # a request made in Turkish came back in English, padded with an offer
     # nobody had made. The model writes the sentence, in the user's language.
     return _then_screen_agent(outcome.started("open_app", app=spoken))
+
+
+def _front_or_not_mac(spoken: str) -> bool:
+    """After focus(): on macOS confirm the app really came to the front (the
+    request can succeed and change nothing). Elsewhere focus() checks itself."""
+    if _SYSTEM != "Darwin":
+        return True
+    for _ in range(6):
+        if _in_front(spoken):
+            return True
+        time.sleep(0.25)
+    return False
 
 
 def _startable(name: str) -> bool:
