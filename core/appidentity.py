@@ -565,6 +565,45 @@ def _score(query: str, process_name: str, titles: list[str]) -> int:
     return 0
 
 
+# A Mac application's main executable: <Name>.app/Contents/MacOS/<exe>, with
+# no other .app above it (helpers live in nested .app bundles).
+_MAC_MAIN_EXE = re.compile(r"/([^/]+)\.app/Contents/MacOS/[^/]+$")
+
+
+def mac_bundle_name(exe: str | None) -> str:
+    """'Visual Studio Code' for /Applications/Visual Studio Code.app/Contents/
+    MacOS/Code; '' for helpers and anything that is not an app's main binary.
+
+    On a Mac the process name is the executable's, and it is often not the
+    application's name: VS Code runs as "Code", so asking whether "Visual
+    Studio Code" was running found nothing while it was open on screen."""
+    if not exe or _OS != "Darwin":
+        return ""
+    m = _MAC_MAIN_EXE.search(exe)
+    if not m or exe[:m.start()].count(".app/"):
+        return ""
+    return m.group(1)
+
+
+def mac_frontmost() -> tuple[str, int]:
+    """(name, pid) of the application in front on a Mac; ("", 0) if unknown.
+    `lsappinfo` ships with macOS and needs no Accessibility permission."""
+    if _OS != "Darwin":
+        return "", 0
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True,
+                             text=True, timeout=3).stdout.strip()
+        if not asn:
+            return "", 0
+        info = subprocess.run(["lsappinfo", "info", asn], capture_output=True,
+                              text=True, timeout=3).stdout or ""
+        name = re.search(r'^"([^"]*)"', info.strip())
+        pid = re.search(r"\bpid\s*=\s*(\d+)", info)
+        return (name.group(1) if name else ""), (int(pid.group(1)) if pid else 0)
+    except Exception:
+        return "", 0
+
+
 def running(spoken: str, include_self: bool = False) -> list[Match]:
     """Everything running that answers to `spoken`, best match first.
 
@@ -605,6 +644,10 @@ def running(spoken: str, include_self: bool = False) -> list[Match]:
                 continue
             titles = titles_by_pid.get(pid, [])
             best = max((_score(q, name, titles) for q in queries), default=0)
+            bundle = mac_bundle_name(proc.info.get("exe"))
+            if bundle:
+                best = max([best] + [_score(q, bundle, []) for q in queries])
+                name = bundle if fold(bundle) != fold(name) and best else name
             if best <= 0:
                 continue
             if titles:
