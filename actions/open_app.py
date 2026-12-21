@@ -407,11 +407,234 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
 # ─────────────────────────────────────────────────────────────────────────────
 #  Entry point
 # ─────────────────────────────────────────────────────────────────────────────
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Open a file or folder IN an application ("open U project in VS Code")
+# ─────────────────────────────────────────────────────────────────────────────
+# open_app used to have no way to hand a path to the program, so the model
+# improvised with clicks and Open-Folder dialogs, failed, and finally offered
+# to restart the computer. This opens the path directly and confirms it from
+# the program's own window titles.
+_PATH_CONFIRM_S = 6.0      # waited for before answering
+_PATH_RETRY_S   = 12.0     # the background second try
+_SEARCH_ROOTS = ("Desktop", "Documents", "Downloads", "")
+
+
+def _fold_name(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def _resolve_path(raw: str):
+    """(Path, "") for an existing file or folder, else (None, why).
+
+    Accepts a full path, ~, or just a name said aloud ("U Project", "my
+    tracker folder"), looked up in Desktop, Documents, Downloads and home,
+    ignoring case, spaces and punctuation."""
+    from pathlib import Path
+    raw = (raw or "").strip().strip('"\'')
+    if not raw:
+        return None, "no file or folder was given"
+    p = Path(os.path.expanduser(raw))
+    if p.exists():
+        p = p.resolve()
+        # The name as it is on disk: macOS matches "U Project" to "U project".
+        try:
+            for e in p.parent.iterdir():
+                if e.name.lower() == p.name.lower():
+                    return e, ""
+        except Exception:
+            pass
+        return p, ""
+    name = p.name or raw
+    want = _fold_name(name)
+    home = Path.home()
+    roots = [home / r if r else home for r in _SEARCH_ROOTS]
+    if p.parent != Path(".") and p.parent.exists():
+        roots.insert(0, p.parent)
+    exact, partial, seen = [], [], []
+    for root in roots:
+        try:
+            entries = list(root.iterdir())
+        except Exception:
+            continue
+        for e in entries:
+            if e.name.startswith("."):
+                continue
+            seen.append(e.name)
+            f = _fold_name(e.name)
+            f_stem = _fold_name(e.stem)
+            if want and (f == want or f_stem == want):
+                exact.append(e)
+            elif want and len(want) >= 4 and (want in f or f in want):
+                partial.append(e)
+    for found in (exact, partial):
+        uniq = list(dict.fromkeys(x.resolve() for x in found))
+        if len(uniq) == 1:
+            return uniq[0], ""
+        if len(uniq) > 1:
+            return None, ("several match: " + "; ".join(str(u) for u in uniq[:5])
+                          + " - ask the user which one")
+    import difflib
+    near = difflib.get_close_matches(name, seen, n=4, cutoff=0.5)
+    return None, (f"no file or folder called {name!r} was found on the Desktop, "
+                  f"in Documents, Downloads or the home folder"
+                  + (f"; closest names: {', '.join(near)}" if near else ""))
+
+
+def _editor_cli(app_name: str) -> Optional[str]:
+    """The command-line launcher of an editor that has one (VS Code's `code`,
+    Cursor's `cursor`...). It opens a folder reliably and can list windows."""
+    from pathlib import Path
+    folded = _fold_name(app_name)
+    names = {"visualstudiocode": "code", "vscode": "code", "code": "code",
+             "cursor": "cursor", "windsurf": "windsurf",
+             "visualstudiocodeinsiders": "code-insiders"}
+    cli = names.get(folded)
+    if not cli:
+        return None
+    found = shutil.which(cli)
+    if found:
+        return found
+    if _SYSTEM == "Darwin":
+        listed = (installed_apps.find(appidentity.launcher_name(app_name))
+                  or installed_apps.find(app_name))
+        bundle = getattr(listed, "launch", "") or ""
+        if bundle.endswith(".app"):
+            cand = Path(bundle) / "Contents" / "Resources" / "app" / "bin" / cli
+            if cand.exists():
+                return str(cand)
+    if _SYSTEM == "Windows":
+        local = os.environ.get("LOCALAPPDATA", "")
+        cand = Path(local) / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd"
+        if cli == "code" and cand.exists():
+            return str(cand)
+    return None
+
+
+def _app_window_titles(app_name: str, cli: Optional[str]) -> list[str]:
+    """Titles of the application's windows, from the editor itself when it can
+    say (no permission needed), else from the window list."""
+    titles: list[str] = []
+    if cli:
+        try:
+            r = subprocess.run([cli, "--status"], capture_output=True, text=True,
+                               timeout=12)
+            titles += re.findall(r"window \[\d+\] \((.*)\)", r.stdout or "")
+        except Exception as exc:
+            print(f"[open_app] {cli} --status: {exc}")
+    try:
+        from core import screenview
+        pids = {m.pid for m in appidentity.running(app_name, include_self=True)}
+        for pid, _proc, title in screenview.front_windows(40):
+            if pid in pids and title:
+                titles.append(title)
+    except Exception:
+        pass
+    return list(dict.fromkeys(titles))
+
+
+def _shows(titles: list[str], target) -> bool:
+    want = _fold_name(target.name)
+    return bool(want) and any(want in _fold_name(t) for t in titles)
+
+
+def _open_path_once(app_name: str, target, cli: Optional[str], first: bool,
+                    new_window: bool = True) -> bool:
+    """Hand the path to the program. First try its own CLI when it has one,
+    the second try the other way round.
+
+    A folder goes to a NEW window: handed over plainly, VS Code can put it in
+    the window the user is working in and their project disappears from the
+    screen. A folder already open is only brought forward."""
+    ways = []
+    if cli:
+        ways.append([cli] + (["--new-window"] if new_window and target.is_dir()
+                             else []) + [str(target)])
+    if _SYSTEM == "Darwin":
+        ways.append(["open", "-a", appidentity.launcher_name(app_name), str(target)])
+    elif _SYSTEM == "Linux":
+        ways.append([appidentity.launcher_name(app_name), str(target)])
+    if not first:
+        ways.reverse()
+    for argv in ways:
+        try:
+            r = subprocess.run(argv, capture_output=True, timeout=20)
+            if r.returncode == 0:
+                return True
+            print(f"[open_app] {argv[0]} -> {r.returncode}: "
+                  f"{(r.stderr or b'')[:160]!r}")
+        except Exception as exc:
+            print(f"[open_app] {argv[0]} failed: {exc}")
+    return False
+
+
+def _wait_shows(app_name, target, cli, seconds) -> tuple[bool, list[str]]:
+    deadline = time.monotonic() + seconds
+    titles: list[str] = []
+    while True:
+        titles = _app_window_titles(app_name, cli)
+        if _shows(titles, target):
+            return True, titles
+        if time.monotonic() >= deadline:
+            return False, titles
+        time.sleep(0.6)
+
+
+def _open_path(player, spoken: str, raw_path: str) -> str:
+    target, why = _resolve_path(raw_path)
+    if target is None:
+        return outcome.failed("open_app", why, app=spoken, path=raw_path)
+    cli = _editor_cli(spoken)
+    if not cli and _SYSTEM == "Windows":
+        return outcome.failed(
+            "open_app", f"opening a file or folder inside {spoken} is not "
+            f"supported on Windows unless it has a command-line launcher",
+            app=spoken, path=str(target))
+    kind = "folder" if target.is_dir() else "file"
+    _log(player, f"{get_assistant_name()}: Opening {target.name} in {spoken}…")
+    already = _shows(_app_window_titles(spoken, cli), target)
+    _open_path_once(spoken, target, cli, first=True, new_window=not already)
+    ok, titles = _wait_shows(spoken, target, cli, _PATH_CONFIRM_S)
+    if ok:
+        _log(player, f"{get_assistant_name()}: {target.name} is open in {spoken}.")
+        return outcome.done("open_app", app=spoken, opened=kind, path=str(target),
+                            window=next(t for t in titles
+                                        if _fold_name(target.name) in _fold_name(t)),
+                            verified=True)
+
+    def _second_try():
+        _open_path_once(spoken, target, cli, first=False, new_window=not already)
+        ok2, titles2 = _wait_shows(spoken, target, cli, _PATH_RETRY_S)
+        if ok2:
+            _log(player, f"{get_assistant_name()}: {target.name} is open in {spoken}.")
+            _say(player, "Tell the user, in one short sentence in their own "
+                         f"language: done - the {kind} {target.name} is now open "
+                         f"in {spoken}.")
+            return
+        shown = ", ".join(titles2[:4]) or "no window title could be read"
+        trouble = (f"the {kind} {target.name} did NOT open in {spoken} after two "
+                   f"tries; its windows show: {shown}")
+        _log(player, f"{get_assistant_name()}: {trouble}")
+        _say(player, "Tell the user, in one short sentence in their own "
+                     f"language: {trouble}. Do not offer to restart the computer.")
+
+    threading.Thread(target=_second_try, daemon=True,
+                     name=f"open-app-path-{target.name[:20]}").start()
+    return outcome.started("open_app", app=spoken, path=str(target))
+
+
 def open_app(parameters=None, response=None, player=None,
              session_memory=None) -> str:
     spoken = ((parameters or {}).get("app_name") or "").strip()
     if not spoken:
         return outcome.failed("open_app", "no application name was given")
+    raw_path = ((parameters or {}).get("path") or "").strip()
+    if raw_path:
+        try:
+            return _open_path(player, spoken, raw_path)
+        except Exception as exc:
+            return outcome.failed("open_app", f"opening {raw_path} failed: {exc}",
+                                  app=spoken)
 
     if _SYSTEM not in _LAUNCHERS:
         return outcome.failed(
@@ -588,8 +811,9 @@ TOOL = {
     # that rule now lives once in prompt.txt [EXECUTION], so this keeps only
     # what decides BETWEEN tools — which is the browser trap, measured to
     # produce a second Chrome profile and a "Who's using Chrome?" picker.
-    "brief": ("Opens an application on this computer — the app itself, nothing "
-              "inside it. A web page or anything in the browser is browser_control "
+    "brief": ("Opens an application on this computer, optionally with a file or "
+              "folder in it (path: 'open U project in VS Code'), and confirms "
+              "it. Nothing else inside the app. A web page or anything in the browser is browser_control "
               "alone; opening the browser here first launches it twice. To CLOSE "
               "an app use computer_control with action='close_app'."),
     "description": (
@@ -600,7 +824,9 @@ TOOL = {
         "is NOT this tool: call screen_agent once with the whole request — it "
         "opens the program itself and then does the rest by looking at the "
         "screen. Put the application's name in 'app_name' exactly as the user "
-        "said it. "
+        "said it. To open a FILE or FOLDER in a program (a project in VS Code, a "
+        "document in Word), give it in 'path' - never click through Open "
+        "dialogs for that. "
         "This tool answers immediately and confirms the launch in the "
         "background: on status=started say only that it is opening, never that "
         "it is open. If it does not appear, you will be told separately - "
@@ -632,7 +858,19 @@ TOOL = {
                     "of it. Any application on the machine works; there is no "
                     "fixed list."
                 ),
-            }
+            },
+            "path": {
+                "type": "STRING",
+                "description": (
+                    "Optional. A file or folder to open IN the application - "
+                    "'open the U project folder in VS Code' is app_name='Visual "
+                    "Studio Code', path='U project'. A full path, ~/..., or just "
+                    "the name the user said; it is looked up on the Desktop, in "
+                    "Documents, Downloads and the home folder. Use this instead "
+                    "of clicking through Open dialogs. The result is checked "
+                    "against the program's window titles."
+                ),
+            },
         },
         "required": ["app_name"],
     },
