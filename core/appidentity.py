@@ -604,6 +604,26 @@ def mac_frontmost() -> tuple[str, int]:
         return "", 0
 
 
+def mac_used_order() -> list[tuple[str, int]]:
+    """[(name, pid), ...] of the open applications on a Mac, last used first,
+    whichever desktop or full screen they are on. [] when it cannot be read."""
+    if _OS != "Darwin":
+        return []
+    try:
+        text = subprocess.run(["lsappinfo", "metainfo"], capture_output=True,
+                              text=True, timeout=3).stdout or ""
+        line = next((l for l in text.splitlines() if "bringForwardOrder" in l), "")
+        out = []
+        for name, asn in re.findall(r'"([^"]*)"\s+(ASN:0x[0-9a-fA-F]+-0x[0-9a-fA-F]+)', line)[:20]:
+            info = subprocess.run(["lsappinfo", "info", "-only", "pid", asn],
+                                  capture_output=True, text=True, timeout=3).stdout or ""
+            pid = re.search(r"\bpid\"?\s*=\s*(\d+)", info)
+            out.append((name, int(pid.group(1)) if pid else 0))
+        return out
+    except Exception:
+        return []
+
+
 def running(spoken: str, include_self: bool = False) -> list[Match]:
     """Everything running that answers to `spoken`, best match first.
 

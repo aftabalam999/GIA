@@ -51,7 +51,7 @@ at startup. The model picks the tool from what you say.
 | `file_processor` | Works on a file you drop on the window: PDFs, Word, PowerPoint, images, audio/video (ffmpeg) |
 | `code_helper` | Writes, edits, explains, runs and builds code files |
 | `dev_agent` | A coding agent that creates or improves a whole project folder |
-| `send_message` | Sends a message through WhatsApp, Slack, Telegram or another messaging app. Reads whose chat is open and what is in the box before sending; asks when several people match |
+| `send_message` | Sends a message through WhatsApp, Slack, Telegram or another messaging app. Uses the app and chat you already have open; a name is searched for only in that app. Reads whose chat is open and what is in the box before sending; asks when several people match |
 | `reminder` | Timed reminders through the OS scheduler (Task Scheduler, launchd, systemd) |
 | `routines` | Things GIA does on its own at a time, at startup or when you are idle |
 | `background_tasks` | Long work — research, reports — that runs while you keep talking |
