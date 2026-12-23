@@ -15,7 +15,8 @@ THE RULE
     cannot be read stops the sending. Not sending is always recoverable.
 
 WHO DECIDES
-    The vision model only READS: the names in the list, the title at the top,
+    What looks at the window - this Mac's own text reader first, a vision model when
+    that does not understand it (core/chatread.py) - only READS: the names in the list, the title at the top,
     the text in the box. Whether that is the right person is decided here, by
     comparing names, because a model asked "is this the right chat?" says yes.
 """
@@ -95,6 +96,8 @@ def _squash(text: str) -> str:
 def _alike(a: str, b: str) -> bool:
     """The same text, allowing for a character misread in a picture - but never
     for a different number: 500 is not 5000."""
+    # I, l and | look the same in most fonts. Digits are never folded.
+    a, b = (t.replace("i", "l") for t in (a, b))
     if a == b:
         return True
     if _digits(a) != _digits(b) or abs(len(a) - len(b)) > max(2, 0.08 * len(b)):
@@ -182,7 +185,7 @@ def _chat(ui, ready=None) -> Optional[dict]:
     for i in range(READS):
         if i:
             ui.wait(1.5)
-        got = ui.read(CHAT.format(app=ui.name)) or got
+        got = ui.chat() or got
         if got and (ready is None or ready(got)):
             break
     return got
@@ -210,6 +213,8 @@ def deliver(ui, receiver: str, message: str, repeated=None, looking: bool = True
     if not ui.in_front():
         return _stop(p, receiver, f"{p} did not come to the front")
 
+    getattr(ui, "expect", lambda *_: None)(receiver, message)
+
     # ── Which conversation ─────────────────────────────────────────────────
     picked = receiver
     # With a conversation open its message box is there too: look again without it.
@@ -221,7 +226,8 @@ def deliver(ui, receiver: str, message: str, repeated=None, looking: bool = True
             return _stop(p, "", f"{p} could not be read, so it is not known whose "
                                 f"conversation is open")
         if not words(here):
-            return _ask(p, "", f"no conversation is open in {p} - who should it go to?")
+            return _ask(p, "", f"no conversation can be made out in {p}, or there is unsent "
+                               f"text in its box - who should it go to?")
         if not looking:
             return _ask(p, here, f"the chat open in {p} is {here} - send it there?",
                         note=f"on yes, call again with receiver={here}")
@@ -234,16 +240,16 @@ def deliver(ui, receiver: str, message: str, repeated=None, looking: bool = True
     elif ui.searches:
         ui.search(receiver)
         ui.wait(1.2)
-        seen = (ui.read(RESULTS.format(app=p, name=receiver))
-                or ui.read(RESULTS.format(app=p, name=receiver)))
+        seen = ui.results(receiver) or ui.results(receiver)
         if seen and not match(receiver, seen.get("search_text", "")) == "exact":
             # The field may have held an older search: replace it, once. Only
             # when the name did arrive in a search field - never "select all and
             # delete" in something that might be the user's half-written text.
-            if match(receiver, seen.get("search_text", "")):
+            if match(receiver, seen.get("search_text", "")) or \
+                    _squash(seen.get("search_text", "")).endswith(_squash(receiver)):
                 ui.search(receiver, replace=True)
                 ui.wait(1.2)
-                seen = ui.read(RESULTS.format(app=p, name=receiver))
+                seen = ui.results(receiver)
         if not seen:
             return _stop(p, receiver, f"the search results in {p} could not be read, so "
                                       f"the right person could not be made sure of")
@@ -252,7 +258,7 @@ def deliver(ui, receiver: str, message: str, repeated=None, looking: bool = True
 
         rows = [r for r in seen.get("results") or [] if isinstance(r, dict)
                 and str(r.get("name") or "").strip()
-                and r.get("kind") in ("person", "group", "channel")]
+                and r.get("kind") in ("person", "group", "channel", "unknown")]
         exact = [r for r in rows if match(receiver, r["name"]) == "exact"]
         part = [r for r in rows if match(receiver, r["name"]) == "part"]
         found = exact or part
@@ -268,8 +274,9 @@ def deliver(ui, receiver: str, message: str, repeated=None, looking: bool = True
         row = found[0]
         picked = str(row["name"]).strip()
         if not exact and row.get("kind") != "person":
-            return _ask(p, receiver, f"there is no person called {receiver}, only the "
-                                     f"{row['kind']} {picked} - send it there?")
+            what = f"the {row['kind']} " if row.get("kind") in ("group", "channel") else ""
+            return _ask(p, receiver, f"{p} shows only {what}{picked} - send it there?",
+                        note=f"on yes, call again with receiver={picked}")
         if not ui.click(row.get("box_2d")):
             return _stop(p, receiver, f"the conversation with {picked} could not be opened")
         ui.wait(1.2)

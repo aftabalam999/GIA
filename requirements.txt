@@ -149,3 +149,9 @@ av>=12            # Video summarizer: reads the sound of a video file
 #
 # Not installed by default (about 50 MB): the Push-up counter's body tracking.
 #   pip install mediapipe
+
+# ── macOS: windows, clicking by name, and reading text on the screen ──────────
+pyobjc-framework-Cocoa; sys_platform == "darwin"
+pyobjc-framework-Quartz; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices; sys_platform == "darwin"
+pyobjc-framework-Vision; sys_platform == "darwin"
