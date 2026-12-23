@@ -197,7 +197,8 @@ def _permitted() -> tuple[bool, str]:
     """(may we drive input, why not). Never raises."""
     global _support
     with _support_lock:
-        if _support is None:
+        # A "no" is asked again each time: the user may have just allowed it.
+        if _support is None or not getattr(_support, "can_control_input", True):
             try:
                 from core import platform_support
                 _support = platform_support.detect()

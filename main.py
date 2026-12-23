@@ -2167,7 +2167,8 @@ class GiaLive:
             f"to do; if nothing is, give the final answer now - add no step they did not ask "
             f"for. If it did not, fix the cause and try once more, or say plainly that it "
             f"did not work and what the screen shows. If the picture cannot show it, say it "
-            f"could not be confirmed. Do not ask the user to look."), "screen")
+            f"could not be confirmed. Do not ask the user to look. Never send a message again "
+            f"to make sure: it may have arrived."), "screen")
         self._vision_last_time = time.monotonic()
         self._acted_since_look = False
         self._ledger.looked()

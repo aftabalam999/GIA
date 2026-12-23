@@ -77,6 +77,24 @@ def _linux_session() -> str:
     return ""
 
 
+def mac_permissions() -> tuple["bool | None", "bool | None"]:
+    """(may control other apps, may see the screen) as macOS answers right now;
+    None where it will not say. Only asks: it never opens the permission prompt."""
+    import ctypes
+
+    def ask(framework: str, function: str) -> "bool | None":
+        try:
+            fn = getattr(ctypes.CDLL(f"/System/Library/Frameworks/{framework}.framework/"
+                                     f"{framework}"), function)
+            fn.restype, fn.argtypes = ctypes.c_bool, []
+            return bool(fn())
+        except Exception:
+            return None
+
+    return (ask("ApplicationServices", "AXIsProcessTrusted"),
+            ask("CoreGraphics", "CGPreflightScreenCaptureAccess"))
+
+
 def detect() -> Support:
     """Work out what this machine permits. Never raises, never blocks.
 
@@ -91,16 +109,19 @@ def detect() -> Support:
 
     if system == "Darwin":
         support = Support(os_name="macOS")
-        # There is no reliable way to READ the Accessibility permission without
-        # a native extension, so this cannot be a hard answer — it is a warning
-        # attached to the thing people actually get wrong.
-        support.notes.append(
-            "macOS asks for two permissions before an assistant can drive the "
-            "computer: Accessibility (to type and click) and Screen Recording "
-            "(to see the screen), both under System Settings > Privacy & "
-            "Security. Until they are granted, those actions appear to succeed "
-            "and do nothing."
-        )
+        # Asked, not guessed: without these macOS lets every key press, click and
+        # screenshot "succeed" and does nothing, so the assistant reported typing
+        # that never happened.
+        control, screen = mac_permissions()
+        support.can_control_input = control is not False
+        support.can_capture_screen = screen is not False
+        missing = ([] if control is not False else ["Accessibility (to type and click)"]) + (
+            [] if screen is not False else ["Screen Recording (to see other apps' windows)"])
+        if missing:
+            support.notes.append(
+                f"macOS has not given GIA {' or '.join(missing)}. Turn it on for the app that "
+                f"started GIA (Terminal, or your editor) under System Settings > Privacy & "
+                f"Security, then restart GIA.")
         return support
 
     # ── Linux ────────────────────────────────────────────────────────────────
@@ -154,7 +175,13 @@ def describe_for_model(support: Support) -> list[str]:
     model told "do not do X" invents a reason.
     """
     lines: list[str] = []
-    if not support.can_control_input:
+    if not support.can_control_input and support.os_name == "macOS":
+        lines.append(
+            "- You CANNOT type, click or press keys in other apps right now: macOS has not "
+            "given you the Accessibility permission. If asked for something that needs it, "
+            "say so, and that it is turned on under System Settings > Privacy & Security > "
+            "Accessibility for the app that started you, followed by a restart.")
+    elif not support.can_control_input:
         lines.append(
             "- You CANNOT type, click, press keys or move the mouse in this "
             "session: this operating system does not permit one program to "
