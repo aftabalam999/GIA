@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from core import chatsend, outcome
+from core import chatread, chatsend, outcome
 from core.handover import Handover
 from core.lazyimport import LazyModule, installed
 
@@ -83,7 +83,7 @@ def _open_app(app_name: str) -> bool:
                     ["open", "-a", f"{app_name}.app"],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
                 )
-            time.sleep(2.5)
+            time.sleep(0.5)             # _AppUI.open waits for it to be in front
             return result.returncode == 0
 
         else: 
@@ -120,7 +120,22 @@ def _open_browser_url(url: str) -> bool:
         print(f"[SendMessage] ⚠️ Could not open browser: {e}")
         return False
 
-class _AppUI:
+def _front_window() -> tuple:
+    """(pid, handle) of the window in front, as it is now. NSWorkspace, which
+    screenview asks on a Mac, can still name the app that was in front before:
+    just after switching, the picture was looked for in the wrong app."""
+    from core import appidentity, screenview
+    if sys.platform == "darwin":
+        pid = appidentity.mac_frontmost()[1]
+        return pid, pid
+    return screenview._foreground()[2:4]
+
+
+_GEMINI_WAIT_S = 15.0
+_gemini_down_until = 0.0
+
+
+class _AppUI(chatread.Eyes):
     """One chat application, for core/chatsend.py: how to open it, search it,
     look at it and type into it. It decides nothing about who gets a message."""
 
@@ -141,10 +156,13 @@ class _AppUI:
             return True, ""             # already there: leave it exactly as it is
         if not _open_app(self.name):
             return False, f"{self.name} could not be opened - it may not be installed"
-        for _ in range(20):
+        for i in range(1, 21):
             if self.in_front():
                 time.sleep(0.6)         # its window is up; let it draw
                 return True, ""
+            if i % 5 == 0 and sys.platform == "darwin":
+                # macOS now and then ignores the first request to switch apps.
+                subprocess.run(["open", "-a", self.name], capture_output=True, timeout=10)
             time.sleep(0.4)
         return False, f"{self.name} did not come to the front"
 
@@ -152,10 +170,9 @@ class _AppUI:
         return self.name
 
     def in_front(self) -> bool:
-        from core import appidentity, screenview
+        from core import appidentity
         try:
-            pid = appidentity.mac_frontmost()[1] if sys.platform == "darwin" \
-                else screenview._foreground()[2]
+            pid, _handle = _front_window()
             # A match on a window TITLE alone is not the app: a browser tab
             # called "WhatsApp Web help" is a browser.
             return bool(pid) and any(
@@ -169,23 +186,51 @@ class _AppUI:
         time.sleep(seconds)
 
     # -- looking --------------------------------------------------------------
-    def read(self, prompt: str) -> dict | None:
+    def _picture(self):
         """The app's own window, not the whole screen: larger text to read, and
-        nothing else the user has open is sent along."""
+        nothing else the user has open is in it."""
         from core import screenview, smartclick
         try:
-            _app, _title, pid, handle = screenview._foreground()
-            l, t, w, h = screenview._foreground_rect(
-                handle, pid, screenview._physical_to_logical())
-            if not self.in_front() or w < 200 or h < 200:
-                return None
+            # The app counts as in front at once, its window arrives when the Mac has
+            # finished sliding to its desktop: wait for the window, and for it to stop.
+            last, until = None, time.monotonic() + 4.0
+            while True:
+                pid, handle = _front_window()
+                rect = screenview._foreground_rect(
+                    handle, pid, screenview._physical_to_logical()) if self.in_front() else None
+                if rect and rect[2] >= 200 and rect[3] >= 200 and rect == last:
+                    break
+                if time.monotonic() > until:
+                    print(f"[SendMessage] no {self.name} window to look at: {rect}")
+                    return None
+                last = rect
+                time.sleep(0.2)
+            l, t, w, h = rect
             image, area, px = screenview.capture(
                 {"left": int(l), "top": int(t), "width": int(w), "height": int(h)})
         except Exception as e:
             print(f"[SendMessage] could not look at {self.name}: {e}")
             return None
         self._shot = smartclick._Shot(image, area, px)
-        return smartclick._ask_vision([image], prompt)
+        return image
+
+    def _ask(self, prompt: str) -> dict | None:
+        from core import smartclick
+        global _gemini_down_until
+        if self._shot is None or time.monotonic() < _gemini_down_until:
+            return None
+        print(f"[SendMessage] {self.name}: not understood on this computer, asking Gemini")
+        got: list = []
+        t = threading.Thread(target=lambda image=self._shot.image: got.append(
+            smartclick._ask_vision([image], prompt)), daemon=True, name="read-chat")
+        t.start()
+        t.join(_GEMINI_WAIT_S)
+        if not got or got[0] is None:
+            # Overloaded, it went through every model for most of a minute, each time.
+            print("[SendMessage] Gemini did not answer - not asked again for 3 minutes")
+            _gemini_down_until = time.monotonic() + 180
+            return None
+        return got[0]
 
     # -- acting ---------------------------------------------------------------
     def search(self, name: str, replace: bool = False) -> None:
@@ -207,6 +252,8 @@ class _AppUI:
         return True
 
     def paste(self, text: str) -> None:
+        if self._reader is not None:
+            self._reader.typed(text)
         _paste_text(text)
 
     def enter(self) -> None:

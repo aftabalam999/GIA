@@ -144,7 +144,7 @@ the screen or webcam), `system_status`, `save_memory`, `recall_memory`, `undo`,
 | **Gemini API key** | Free from [Google AI Studio](https://aistudio.google.com/app/apikey). Entered on first launch. Not needed if you run fully on your own engines |
 | **GPU** | Not required |
 | **macOS permissions** | **Accessibility** (to click and type) and **Screen Recording** (to see the screen), under System Settings → Privacy & Security, for the app or terminal that runs GIA |
-| **macOS accessibility package** | Clicking by name reads the accessibility tree through PyObjC, which `requirements.txt` does not install yet: `pip install pyobjc-framework-ApplicationServices pyobjc-framework-Quartz` |
+| **macOS accessibility package** | Clicking by name and reading a chat window go through PyObjC, which `requirements.txt` installs on a Mac |
 | **ffmpeg** *(optional)* | For audio/video work in `file_processor` |
 
 ---

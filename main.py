@@ -3001,6 +3001,17 @@ class GiaLive:
         )
         set_trim_notifier(self.ui.write_log)
 
+        # This Mac's own text reader takes half a minute to load the first time and
+        # reads a chat window in a fraction of a second after that: load it now, not
+        # when the first message is to be sent.
+        def _warm_reader():
+            try:
+                from core import screentext
+                screentext.warm()
+            except Exception as _e:
+                print(f"[ScreenText] not loaded: {_e}")
+        threading.Thread(target=_warm_reader, daemon=True, name="warm-text-reader").start()
+
         # Tell the device picker the exact rates the streams open at, from the
         # constants that actually open them — so it can never list a device that
         # cannot be opened at them.
