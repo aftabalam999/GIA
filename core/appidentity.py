@@ -884,7 +884,7 @@ def request_close(match: Match, timeout: float = 6.0) -> tuple[bool, str]:
         return False, ("psutil is not installed, so applications cannot be "
                        "found or closed - run: pip install psutil")
 
-    asked = _post_close_windows(match.pid)
+    asked = _post_close_windows(match.pid) or _mac_quit(match.pid)
     if asked == 0:
         try:
             psutil.Process(match.pid).terminate()
@@ -908,6 +908,26 @@ def request_close(match: Match, timeout: float = 6.0) -> tuple[bool, str]:
     # for a fault that is really a prompt.
     return False, ("it is still running after being asked to close - it may be "
                    "showing a dialog, such as asking whether to save changes")
+
+
+def _mac_quit(pid: int) -> int:
+    """Ask the Mac application this process belongs to, to quit -> asked how
+    many. The same as Cmd+Q, so it can offer to save. SIGTERM, used before, ends
+    a Mac app on the spot with whatever was not saved."""
+    if _OS != "Darwin":
+        return 0
+    try:
+        from AppKit import NSBundle, NSRunningApplication
+        exe = psutil.Process(pid).exe()
+        if ".app/" not in exe:
+            return 0
+        bundle = NSBundle.bundleWithPath_(exe[:exe.index(".app/") + 4])
+        ident = bundle.bundleIdentifier() if bundle is not None else None
+        apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(ident) if ident else []
+        return sum(1 for app in apps if app.terminate())
+    except Exception as exc:
+        print(f"[appidentity] polite quit unavailable: {exc}")
+        return 0
 
 
 def _hwnds_for(pid: int) -> list[int]:

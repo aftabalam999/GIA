@@ -168,7 +168,6 @@ class TaskTools:
                 if not args.get("file_path"):
                     return outcome.failed(name, "file_path is required")
                 args["file_path"] = str(_inside(self.workdir, args["file_path"]))
-            from core import outcome
             result = str(_call_handler(self._action(name)["handler"], args, {})
                          or outcome.nothing_returned(name))
             if "<<<UNTRUSTED" not in result and name in ("file_processor", "web_search"):

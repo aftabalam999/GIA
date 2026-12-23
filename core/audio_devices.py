@@ -25,6 +25,7 @@ WHY THIS IS CACHED
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from typing import Optional
@@ -37,6 +38,7 @@ DEFAULT_VALUE = ""
 
 _cache: dict[str, list[str]] | None = None
 _cache_lock = threading.Lock()
+_pa_lock = threading.RLock()            # held while PortAudio is in use from here
 
 # Which host API each direction settled on, so resolve() opens the same endpoint
 # the picker listed. Filled in by _query().
@@ -251,11 +253,21 @@ _PSEUDO_DEVICES = (
 )
 
 
+def _using_portaudio(fn):
+    """Not while rescan() is restarting PortAudio, which would end the process."""
+    @functools.wraps(fn)
+    def held(*args, **kwargs):
+        with _pa_lock:
+            return fn(*args, **kwargs)
+    return held
+
+
 def _is_pseudo(name: str) -> bool:
     low = name.lower()
     return any(tok in low for tok in _PSEUDO_DEVICES)
 
 
+@_using_portaudio
 def _query() -> dict[str, list[str]]:
     """Return {'input': [names...], 'output': [names...]}. Never raises.
 
@@ -318,6 +330,26 @@ def _query() -> dict[str, list[str]]:
     except Exception as e:
         print(f"[Audio] Device enumeration failed: {e}")
     return out
+
+
+def rescan() -> bool:
+    """Have PortAudio look for devices again. Only while no stream is open: it
+    closes them all. Skipped when the list or a test is using it right now."""
+    global _cache
+    if not _pa_lock.acquire(blocking=False):
+        return False
+    try:
+        import sounddevice as sd
+        sd._terminate()
+        sd._initialize()
+        with _cache_lock:
+            _cache = None
+        return True
+    except Exception as e:
+        print(f"[Audio] looking for devices again failed: {e}")
+        return False
+    finally:
+        _pa_lock.release()
 
 
 def prefetch() -> None:
@@ -449,6 +481,7 @@ _SILENT_PEAK = 100
 _QUIET_PEAK = 1500
 
 
+@_using_portaudio
 def measure_input(name: str, seconds: float = 3.0, on_level=None) -> dict:
     """Record from one microphone and report what actually arrived.
 
@@ -509,6 +542,7 @@ def measure_input(name: str, seconds: float = 3.0, on_level=None) -> dict:
             "level": min(1.0, peak / 12000.0), "verdict": verdict}
 
 
+@_using_portaudio
 def play_tone(name: str, seconds: float = 0.6) -> dict:
     """Play a short tone through one output so the user can confirm they hear it.
 

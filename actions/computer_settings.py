@@ -810,6 +810,10 @@ def toggle_wifi():
         state = "off" if "On" in result.stdout else "on"
         subprocess.run(["networksetup", "-setairportpower", iface, state],
             capture_output=True)
+        now = subprocess.run(["networksetup", "-getairportpower", iface],
+                             capture_output=True, text=True).stdout.strip().lower()
+        return (f"Wi-Fi is {state} now." if now.endswith(state)
+                else f"Wi-Fi did NOT change: macOS says {now or 'nothing'}.")
     elif _OS == "Windows":
         try:
             subprocess.run(
@@ -829,25 +833,25 @@ def toggle_wifi():
         except Exception as e:
             print(f"[Settings] toggle_wifi Linux failed: {e}")
 
-def restart_computer():
-    if _OS == "Windows":
-        subprocess.run(["shutdown", "/r", "/t", "10"], capture_output=True, **_WIN_HIDE)
-    elif _OS == "Darwin":
-        subprocess.run(["osascript", "-e",
-            'tell application "System Events" to restart'],
-            capture_output=True)
-    else:
-        subprocess.run(["systemctl", "reboot"], capture_output=True)
+def _power(cmd: list, what: str) -> str:
+    """Ask the system -> "" when it took the request, else that it did not."""
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       **(_WIN_HIDE if _OS == "Windows" else {}))
+    if r.returncode == 0:
+        return f"The computer is about to {what}."
+    return f"The computer will NOT {what}: {(r.stderr or r.stdout).strip()[:160] or 'the system refused'}"
 
-def shutdown_computer():
-    if _OS == "Windows":
-        subprocess.run(["shutdown", "/s", "/t", "10"], capture_output=True)
-    elif _OS == "Darwin":
-        subprocess.run(["osascript", "-e",
-            'tell application "System Events" to shut down'],
-            capture_output=True)
-    else:
-        subprocess.run(["systemctl", "poweroff"], capture_output=True)
+
+def restart_computer() -> str:
+    return _power({"Windows": ["shutdown", "/r", "/t", "10"],
+                   "Darwin": ["osascript", "-e", 'tell application "System Events" to restart'],
+                   }.get(_OS, ["systemctl", "reboot"]), "restart")
+
+
+def shutdown_computer() -> str:
+    return _power({"Windows": ["shutdown", "/s", "/t", "10"],
+                   "Darwin": ["osascript", "-e", 'tell application "System Events" to shut down'],
+                   }.get(_OS, ["systemctl", "poweroff"]), "shut down")
 
 ACTION_MAP: dict[str, callable] = {
     "volume_up":           volume_up,
@@ -1111,7 +1115,7 @@ def computer_settings(
                 wanted=action)
         return confirm.request(
             key=action, title=title, detail=detail,
-            run=lambda f=func, a=action: (f(), f"{a} done.")[1],
+            run=lambda f=func, a=action: f() or f"{a} was asked for; whether it worked is not known.",
         )
 
     if action in ("volume_set", "set_volume"):
@@ -1151,7 +1155,7 @@ def computer_settings(
     # window that is NOT the assistant's, acts on it, and reads it back.
     _WINDOW = {"minimize": "minimize", "maximize": "maximize",
                "snap_left": "snap_left", "snap_right": "snap_right"}
-    if action in _WINDOW and _OS == "Windows":
+    if action in _WINDOW and _OS in ("Windows", "Darwin"):
         from actions.window_control import window_control
         return window_control({"action": _WINDOW[action], "app": params.get("app") or ""})
 

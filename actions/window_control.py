@@ -293,6 +293,9 @@ def _mac_apps() -> list[tuple[str, int]]:
     return [(n, p) for n, p in appidentity.mac_used_order() if p in shown and p not in own]
 
 
+_MAC_BEFORE: dict[int, list] = {}       # pid -> [x, y, w, h] before it was resized here
+
+
 def _mac_ask(script: str) -> tuple[bool, str]:
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
     if r.returncode == 0:
@@ -333,6 +336,22 @@ def _mac_do(action: str, app: str) -> tuple[bool, str]:
             time.sleep(0.2)
         return False, f"{name} did not come to the front"
 
+    if action == "restore" and pid in _MAC_BEFORE:
+        # Maximised or snapped from here: back to the size it had.
+        x, y, w, h = _MAC_BEFORE.pop(pid)
+        ok, said = _mac_ask(
+            f'tell application "System Events" to tell {proc}\nset w to window 1\n'
+            f'set size of w to {{{w}, {h}}}\nset position of w to {{{x}, {y}}}\nend tell')
+        return ok, "back to the size it had" if ok else said
+
+    if action == "restore":
+        ok, said = _mac_ask(f'tell application "System Events" to tell {proc}\n'
+                            f'return value of attribute "AXMinimized" of windows\nend tell')
+        if not ok:
+            return False, said
+        if "true" not in said:
+            return False, f"{name}'s window is not minimized, and I did not change its size"
+
     if action in ("minimize", "restore"):
         want = "true" if action == "minimize" else "false"
         ok, said = _mac_ask(
@@ -354,6 +373,11 @@ def _mac_do(action: str, app: str) -> tuple[bool, str]:
         if action != "maximize":
             w //= 2
             x += w if action == "snap_right" else 0
+        ok, was = _mac_ask(f'tell application "System Events" to tell {proc}\n'
+                           f'return (position of window 1) & (size of window 1)\nend tell')
+        was = [int(float(v)) for v in was.replace(" ", "").split(",") if v] if ok else []
+        if len(was) == 4:
+            _MAC_BEFORE.setdefault(pid, was)
         ok, said = _mac_ask(
             f'tell application "System Events" to tell {proc}\nset w to window 1\n'
             f'set position of w to {{{x}, {y}}}\nset size of w to {{{w}, {h}}}\n'

@@ -30,6 +30,7 @@ BACKUP_DIR_NAME    = ".gia_backup"   # same folder name the coding agent uses
 # Model choice lives in core/gemini.py, and so does the timeout and the
 # fallback ladder. Writing a model name here is what left this file hanging
 # forever whenever that one alias was unwell.
+from core.private import WHY, is_private
 from core import gemini
 
 
@@ -81,6 +82,8 @@ def _read_file(file_path: str) -> tuple[str, str]:
     p = Path(file_path)
     if not p.exists():
         return "", f"File not found: {file_path}"
+    if is_private(p):
+        return "", f"{p.name} was not opened: {WHY}."
     try:
         return p.read_text(encoding="utf-8"), ""
     except Exception as e:

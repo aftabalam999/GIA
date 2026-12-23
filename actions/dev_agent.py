@@ -298,24 +298,24 @@ def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
         return f"Install error (non-fatal): {e}"
 
 def _open_vscode(project_dir: Path) -> bool:
-    vscode_candidates = [
-        "code",
-        rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
-        r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
-    ]
-    for cmd in vscode_candidates:
-        try:
-            subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            time.sleep(1.5)
-            print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
-            return True
-        except Exception:
+    """Open the folder in VS Code -> did that start? With shell=True, macOS and
+    Linux dropped the folder and only an empty window came up."""
+    cmds = [["code", str(project_dir)]]
+    if sys.platform == "darwin":
+        cmds.insert(0, ["open", "-a", "Visual Studio Code", str(project_dir)])
+    elif os.name == "nt":
+        for base in (Path.home() / "AppData/Local/Programs", Path(r"C:\Program Files")):
+            cmds.append([str(base / "Microsoft VS Code/bin/code.cmd"), str(project_dir)])
+    for cmd in cmds:
+        exe = shutil.which(cmd[0])
+        if not exe:
             continue
+        try:
+            if subprocess.run([exe, *cmd[1:]], capture_output=True, timeout=20).returncode == 0:
+                print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
+                return True
+        except Exception as e:
+            print(f"[DevAgent] VS Code: {e}")
     return False
 
 EXIT_FAILED = "The program ended with exit code"
@@ -500,10 +500,22 @@ def _build_project(
 
     proj_name    = project_name or plan.get("project_name", "gia_project")
     proj_name    = re.sub(r"[^\w\-]", "_", proj_name)
+    # A new project gets a folder of its own: a second "calculator" was written
+    # over the first one.
+    wanted, n = proj_name, 2
+    while (PROJECTS_DIR / proj_name).exists():
+        proj_name, n = f"{wanted}_{n}", n + 1
     project_dir  = PROJECTS_DIR / proj_name
-    project_dir.mkdir(parents=True, exist_ok=True)
+    project_dir.mkdir(parents=True)
+    project_dir  = project_dir.resolve()
 
-    files        = plan.get("files", [])
+    files = []
+    for f in plan.get("files", []):
+        rel = _safe_rel(project_dir, f.get("path", "")) if isinstance(f, dict) else None
+        if rel:
+            files.append({**f, "path": rel})
+        else:
+            log(f"Left out a file outside the project folder: {str(f)[:80]}")
     entry_point  = plan.get("entry_point", "main.py")
     run_command  = plan.get("run_command", f"python {entry_point}")
     dependencies = plan.get("dependencies", [])

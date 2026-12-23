@@ -204,7 +204,9 @@ def _read_current() -> str:
                 capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=10,
             )
-            return result.stdout.strip() if result.returncode == 0 else ""
+            said = result.stdout.strip() if result.returncode == 0 else ""
+            # What macOS answers for a colour or one of its own moving wallpapers.
+            return "" if said == "missing value" else said
 
         env = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
         if "gnome" in env or "unity" in env or "cinnamon" in env:
@@ -488,7 +490,9 @@ def set_wallpaper_from_search(query: str) -> str:
             continue
         tried += 1
         result = set_wallpaper_from_url(url)
-        if not outcome.is_problem(result):
+        # Only a failure is a reason for another picture. "Not confirmed" may
+        # well be up already, and three more went over it.
+        if "status=failed" not in result:
             return result
         if tried >= 4:
             break
@@ -570,12 +574,22 @@ _SKIP_EXTENSIONS = {
 }
 
 
+def _remember(label: str, journal: list) -> None:
+    """Dozens of moves, one "undo". There was none, so "undo" answered that
+    there was nothing to take back - or took back something else."""
+    if journal:
+        from actions.file_controller import undo_moves
+        from core.undo import push_undo
+        push_undo(label, undo_moves(journal))
+
+
 def organize_desktop(mode: str = "by_type") -> str:
     desktop       = _get_desktop()
     skip_exts     = _SKIP_EXTENSIONS.get(_OS, set())
     moved, skipped = [], []
+    journal = []
 
-    for item in desktop.iterdir():
+    for item in list(desktop.iterdir()):
         if item.is_dir() or item.name.startswith("."):
             continue
         if item.suffix.lower() in skip_exts:
@@ -601,7 +615,10 @@ def organize_desktop(mode: str = "by_type") -> str:
             continue
 
         shutil.move(str(item), str(new_path))
+        journal.append((item, new_path))
         moved.append(f"{item.name} → {folder_name}/")
+
+    _remember(f"organized the desktop ({len(journal)} files)", journal)
 
     result = f"Desktop organized ({mode}): {len(moved)} files moved."
     if moved:
@@ -646,7 +663,8 @@ def clean_desktop() -> str:
     archive_dir.mkdir(exist_ok=True)
 
     moved = 0
-    for item in desktop.iterdir():
+    journal = []
+    for item in list(desktop.iterdir()):
         if item.is_dir() or item.name.startswith("."):
             continue
         if item.suffix.lower() in skip_exts:
@@ -654,7 +672,13 @@ def clean_desktop() -> str:
         new_path = archive_dir / item.name
         if not new_path.exists():
             shutil.move(str(item), str(new_path))
+            journal.append((item, new_path))
             moved += 1
+    _remember(f"cleaned the desktop ({moved} files)", journal)
+    if not moved:
+        if not any(archive_dir.iterdir()):
+            archive_dir.rmdir()
+        return "There were no loose files on the desktop to archive."
 
     return f"Desktop cleaned: {moved} files archived to '{archive_dir.name}'."
 

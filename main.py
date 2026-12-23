@@ -652,6 +652,7 @@ class GiaLive:
         self._tools_running        = 0       # a tool is working: the stall clock waits for it
         self._interrupted          = False   # True while draining audio after user interrupt
         self._replying             = False   # a reply has begun and its turn is not complete
+        self._audio_running        = set()   # which of microphone / speaker is running
         # Which engine is holding the conversation, and what it can do.
         # None means Gemini Live — the default and, unless somebody has gone to
         # the providers settings and chosen otherwise, always the case. Every
@@ -812,7 +813,8 @@ class GiaLive:
         # session to talk to.
         if get_push_to_talk_enabled():
             try:
-                self.set_push_to_talk(True)
+                if self.set_push_to_talk(True) != "global":
+                    self.ui.bind_talk_key()     # else the mic waits for a key nothing hears
             except Exception as e:
                 print(f"[GIA] ⚠ Push-to-talk unavailable: {e}")
         # UI control surface for the Wake Word settings section.
@@ -1178,6 +1180,11 @@ class GiaLive:
                 # used to rebuild the session under a slow tool and lose its result.
                 self._rx_deadline = time.monotonic() + _STALL_LIMIT
                 continue
+            if deadline is not None and self._engine is not None and self._engine.busy():
+                # A local model still working on its answer. Rebuilding here threw
+                # away the question and everything said before it.
+                self._rx_deadline = time.monotonic() + _STALL_LIMIT
+                continue
             if deadline is None or time.monotonic() < deadline:
                 continue
             self._clear_stall()
@@ -1297,6 +1304,7 @@ class GiaLive:
         if self._wake_enabled and not self._awake:
             self.ui.write_log("SYS: I'm asleep — say 'Hey Jarvis' or tap WAKE NOW first.")
             return
+        self._last_user_speech = time.monotonic()       # typing is talking too
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -1327,6 +1335,13 @@ class GiaLive:
             self._out_level = 0.0
         if value:
             self.ui.set_state("SPEAKING")
+        else:
+            self._show_idle()
+
+    def _show_idle(self) -> None:
+        """Not speaking, not working: asleep, or listening."""
+        if self._wake_enabled and not self._awake:
+            self.ui.set_state("SLEEPING")
         elif not self.ui.muted:
             self.ui.set_state("LISTENING")
 
@@ -1870,8 +1885,7 @@ class GiaLive:
             self._acted_since_look = True
             self._ledger.record(name, str(result))
 
-        if not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        self._show_idle()
 
         # How long the tool itself took. A long silence after a tool call is
         # either this number or the model's own time before and after it — and
@@ -2130,6 +2144,40 @@ class GiaLive:
         except Exception as e:
             print(f"[GIA] ❌ Mic: {e}")
             raise
+
+    async def _keep_device(self, what: str, run) -> None:
+        """Run the microphone or speaker loop, and start it again when it fails.
+
+        Its error used to end the whole session, so a computer without a working
+        microphone had no assistant at all, not even a typed one - it connected
+        and dropped every few seconds."""
+        said = False
+        while True:
+            started = time.monotonic()
+            self._audio_running.add(what)
+            try:
+                await run()
+                return
+            except Exception as e:
+                print(f"[GIA] ⚠️  {what}: {e!r}")
+            finally:
+                self._audio_running.discard(what)
+            self.set_speaking(False)
+            if time.monotonic() - started > 60:
+                said = False                    # it had worked: a new problem
+            if not said:
+                self.ui.write_log(f"SYS: No {what} could be used. You can still type to GIA; "
+                                  f"it tries again every {MIC_RETRY_S:.0f} seconds.")
+                said = True
+            end = time.monotonic() + MIC_RETRY_S
+            while time.monotonic() < end:
+                if what == "speaker":           # nobody hears these; do not pile them up
+                    while self.audio_in_queue is not None and not self.audio_in_queue.empty():
+                        self.audio_in_queue.get_nowait()
+                await asyncio.sleep(0.25)
+            if not self._audio_running:
+                # Both are closed, so the list of devices may be read afresh.
+                await asyncio.to_thread(audio_devices.rescan)
 
     async def _attach_evidence(self, done: list) -> None:
         """Look at the screen for the model when a tool could not confirm itself.
@@ -2852,6 +2900,7 @@ class GiaLive:
                     # has no desktop WAKE button — so it wakes GIA if asleep.
                     if self._wake_enabled and not self._awake:
                         self.wake(reason="remote command")
+                    self._last_user_speech = time.monotonic()
                     await self.session.send_client_content(
                         turns={"role": "user", "parts": [{"text": text}]},
                         turn_complete=True,
@@ -2859,6 +2908,8 @@ class GiaLive:
                     self.ui.write_log(f"[Web]: {text}")
                 else:
                     print(f"[Dashboard] Dropped command (no session): {text}")
+                    await self._dashboard.broadcast({"type": "sys", "text":
+                        f"GIA is not connected right now, so this was not sent: {text[:80]}"})
             except asyncio.TimeoutError:
                 pass
             except Exception as e:
@@ -3034,6 +3085,7 @@ class GiaLive:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer()
             self._dashboard.set_connect_callback(self._on_phone_connected)
+            self._dashboard.set_wake_callback(lambda: self.wake(reason="phone"))
             self._keep_task(asyncio.create_task(self._dashboard.serve()))
             # Runs for the whole lifetime, not just inside an active session
             self._keep_task(asyncio.create_task(self._process_dashboard_commands()))
@@ -3044,6 +3096,10 @@ class GiaLive:
         while True:
             try:
                 self._ensure_executor()
+                if getattr(self, "_connected_once", False):
+                    # PortAudio lists devices once. Between two sessions nothing is
+                    # open, so a headset plugged in since can be found.
+                    await asyncio.to_thread(audio_devices.rescan)
                 print("[GIA] Connecting...")
                 self.ui.set_state("THINKING")
                 # Pick the rung to open the conversation on. A model resting
@@ -3115,6 +3171,7 @@ class GiaLive:
                     self._vision_busy          = False
                     self._vision_last_time     = 0.0
                     self._interrupted          = False
+                    self._replying             = False
 
                     print("[GIA] Connected.")
                     _opened_at = time.monotonic()
@@ -3181,9 +3238,9 @@ class GiaLive:
                     tg.create_task(self._watch_reconnect())
                     tg.create_task(self._watch_stall())
                     tg.create_task(self._send_realtime())
-                    tg.create_task(self._listen_audio())
+                    tg.create_task(self._keep_device("microphone", self._listen_audio))
                     tg.create_task(self._receive_audio())
-                    tg.create_task(self._play_audio())
+                    tg.create_task(self._keep_device("speaker", self._play_audio))
                     tg.create_task(self._run_system_monitor())
                     if self._routines is None:
                         # Routines did not load: the fixed schedules they replaced.
@@ -3324,7 +3381,10 @@ class GiaLive:
                     "ConnectionRefusedError", "OSError", "Cannot connect",
                 ))
                 if is_net_err:
-                    _conn_backoff = min(getattr(self, "_conn_backoff", 3) * 2, 60)
+                    # From the start again if this connection had worked, and never
+                    # 0: that doubled to 0, and it retried without any pause.
+                    _before = 0 if _opened_at is not None else getattr(self, "_conn_backoff", 3)
+                    _conn_backoff = min(max(_before * 2, 3), 60)
                     self._conn_backoff = _conn_backoff
                     self.ui.write_log(
                         f"NET: Connection failed — retrying in {_conn_backoff}s. "

@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -454,9 +455,12 @@ def _app_named(platform: str) -> str:
 
 
 def _resolve_platform(platform_str: str):
+    # Whole words: "ig" inside "signal" sent Signal messages to Instagram.
+    # Longer names may also be part of one ("whatsappweb").
     key = platform_str.lower().strip()
+    words = set(re.findall(r"\w+", key))
     for keywords, handler in _PLATFORM_MAP:
-        if any(k in key for k in keywords):
+        if any(k in words or (len(k) > 5 and k in key) for k in keywords):
             return handler
     return lambda r, m: _desktop_send(platform_str.strip().title(), r, m)
 

@@ -249,6 +249,10 @@ class GiaUI:
         except Exception:
             pass
 
+    def bind_talk_key(self) -> None:
+        """Push-to-talk works through this window's own key (any thread)."""
+        self._win._talk_key_sig.emit()
+
     def notify_phone_connected(self) -> None:
         self._win.notify_phone_connected()
 

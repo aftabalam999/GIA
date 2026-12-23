@@ -148,7 +148,7 @@ def _summarize_with_gemini(transcript: str, video_url: str) -> str:
         )
     )
     if response is None:
-        return "I couldn't reach Gemini to summarise that transcript, sir."
+        raise RuntimeError("no model answered, so there is no summary")
     return (response.text or "").strip()
 
 
@@ -265,7 +265,9 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
     try:
         summary = _summarize_with_gemini(transcript, url)
     except Exception as e:
-        return f"Summary generation failed, sir: {e}"
+        return outcome.failed("youtube_video", f"the captions were read, but {e}", url=url)
+    if not summary:
+        return outcome.failed("youtube_video", "the model sent back an empty summary", url=url)
 
     if speak:
         speak(summary)
