@@ -436,6 +436,27 @@ def save_plugin_config(namespace: str, values: dict) -> None:
     _write_config(data)
 
 
+def get_connection(name: str) -> str:
+    """What core/connections stored for one app (protected text), or ""."""
+    val = (load_api_keys().get("connections") or {}).get(name)
+    return val if isinstance(val, str) else ""
+
+
+@_locked
+def save_connection(name: str, value: str | None) -> None:
+    """Store it, or forget it with None."""
+    ensure_config_dir()
+    data = _read_for_write()
+    kept = data.get("connections")
+    kept = dict(kept) if isinstance(kept, dict) else {}
+    if value is None:
+        kept.pop(name, None)
+    else:
+        kept[name] = value
+    data["connections"] = kept
+    _write_config(data)
+
+
 @_locked
 def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
     ensure_config_dir()

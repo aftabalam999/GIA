@@ -748,7 +748,10 @@ class GiaLive:
             notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
         )
         self.ui.get_plugins = self._plugin_registry.list_for_ui
-        self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
+        def _settings_sections() -> list[dict]:
+            from core import connections
+            return [connections.settings_section(), *self._plugin_registry.settings_schemas()]
+        self.ui.get_plugin_settings = _settings_sections  # ⚙ settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
 
         # Tool access for plugins that ORCHESTRATE other tools rather than doing

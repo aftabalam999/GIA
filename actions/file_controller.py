@@ -12,7 +12,7 @@ except ImportError:
     _SEND2TRASH = False
 
 from core import outcome
-from core.private import is_private
+from core.private import RUNS, is_private, runs_by_itself
 from core.undo import CannotUndo, push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -752,6 +752,19 @@ def file_controller(
 
     if player:
         print(f"[File] {action} {name or path}")  # terminal, not the HUD
+
+    if action in ("create_file", "write", "move", "copy", "rename"):
+        try:
+            base = _resolve_path(path)
+            places = [base / name if name else base]
+            if params.get("destination"):
+                places.append(_resolve_path(params["destination"]) / "x")
+            if params.get("new_name"):
+                places.append(places[0].parent / str(params["new_name"]))
+            if any(runs_by_itself(place) for place in places):
+                return outcome.failed("file_controller", RUNS, wanted=action)
+        except Exception as e:
+            return outcome.failed("file_controller", f"that place could not be read: {e}", wanted=action)
 
     try:
         if action == "list":

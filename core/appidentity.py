@@ -94,6 +94,23 @@ def fold(text: str) -> str:
     return _PUNCT.sub("", text).casefold()
 
 
+def spoken(text: object) -> str:
+    """Lower case, one space between words, no punctuation: for matching what a
+    person SAID against text on a screen.
+
+    fold() is for the names of programs: it joins the words together and drops
+    every combining mark. On screen text that loses what matters - "edit" is then
+    as good a match for "Credits" as for "Edit profile", and Hindi names that
+    differ only in their vowel signs become the same."""
+    out = []
+    for ch in unicodedata.normalize("NFKD", str(text or "")).casefold():
+        kind = unicodedata.category(ch)[0]
+        if kind == "M" and ord(ch) < 0x370:
+            continue                    # the accents of Latin letters only
+        out.append(ch if kind in "LNM" else " ")
+    return unicodedata.normalize("NFC", " ".join("".join(out).split()))
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Cross-platform launcher names
 # ─────────────────────────────────────────────────────────────────────────────
