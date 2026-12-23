@@ -1,7 +1,9 @@
 import json
+import os
 import re
+import shutil
 from datetime import datetime
-from threading import Lock
+from threading import RLock
 from pathlib import Path
 import sys
 
@@ -14,7 +16,9 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+# Re-entrant: a change holds it from reading to writing, so two tools saving at
+# the same moment cannot lose each other's entry.
+_lock            = RLock()
 MAX_VALUE_LENGTH = 380
 
 # ── Why there are two very different numbers here ────────────────────────────
@@ -66,10 +70,45 @@ def load_memory() -> dict:
                     if key not in data:
                         data[key] = {}
                 return data
-            return _empty_memory()
-        except Exception as e:
+            raise ValueError("not a memory file")
+        except OSError as e:
+            # Could not be opened just now.
             print(f"[Memory] ⚠️ Load error: {e}")
             return _empty_memory()
+        except ValueError as e:
+            print(f"[Memory] ⚠️ Load error: {e}")
+            _set_aside()
+            return _empty_memory()
+
+
+def _set_aside() -> None:
+    """Keep an unreadable memory file under another name: the next save would
+    otherwise write over it, and everything in it would be gone for good."""
+    keep = MEMORY_PATH.with_name(f"{MEMORY_PATH.stem}.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
+    try:
+        shutil.copy2(MEMORY_PATH, keep)
+        MEMORY_PATH.unlink()
+        print(f"[Memory] ⚠️ The unreadable memory was kept as {keep.name}")
+    except OSError as e:
+        print(f"[Memory] ⚠️ The unreadable memory could not be set aside: {e}")
+
+
+def _write(memory: dict) -> None:
+    """Whole or not at all: a crash halfway must not leave half a memory. On the
+    cloud server the folder is not the service's, so there it is written in place."""
+    text = json.dumps(memory, indent=2, ensure_ascii=False)
+    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if MEMORY_PATH.exists():
+        MEMORY_PATH.read_bytes()        # raises: what cannot be read is not written over
+    tmp = MEMORY_PATH.with_name(f".{MEMORY_PATH.name}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        if MEMORY_PATH.exists():
+            shutil.copymode(MEMORY_PATH, tmp)
+        os.replace(tmp, MEMORY_PATH)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        MEMORY_PATH.write_text(text, encoding="utf-8")
 
 def _all_entries(memory: dict) -> list[tuple]:
     entries = []
@@ -119,12 +158,8 @@ def save_memory(memory: dict) -> None:
     if not isinstance(memory, dict):
         return
     memory = _trim_to_limit(memory)
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _write(memory)
 
 
 def _truncate_value(val: str) -> str:
@@ -159,11 +194,12 @@ def _recursive_update(target: dict, updates: dict) -> bool:
 def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
-        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
-    return memory
+    with _lock:
+        memory = load_memory()
+        if _recursive_update(memory, memory_update):
+            save_memory(memory)
+            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+        return memory
 
 def _entry_value(entry) -> str:
     """Accept both the {'value': ..., 'updated': ...} shape and a bare string,
@@ -410,13 +446,14 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 
 def forget(key: str, category: str = "notes") -> str:
-    memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat:
-        del cat[key]
-        memory[category] = cat
-        save_memory(memory)
-        return f"Forgotten: {category}/{key}"
+    with _lock:
+        memory = load_memory()
+        cat    = memory.get(category, {})
+        if key in cat:
+            del cat[key]
+            memory[category] = cat
+            save_memory(memory)
+            return f"Forgotten: {category}/{key}"
     return f"Not found: {category}/{key}"
 
 
@@ -433,24 +470,20 @@ def save_session_summary(summary: str, language: str = "") -> None:
     summary = (summary or "").strip()
     if not summary:
         return
-    memory   = load_memory()
-    sessions = memory.get("sessions", [])
-    if not isinstance(sessions, list):
-        sessions = []
     entry: dict = {
         "date":    datetime.now().strftime("%Y-%m-%d"),
         "summary": summary[:280],
     }
     if language:
         entry["language"] = language
-    sessions.append(entry)
-    memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        memory   = load_memory()
+        sessions = memory.get("sessions", [])
+        if not isinstance(sessions, list):
+            sessions = []
+        sessions.append(entry)
+        memory["sessions"] = sessions[-_SESSION_MAX:]
+        _write(memory)
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -469,10 +502,7 @@ def pop_last_session() -> dict | None:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            _write(memory)
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")

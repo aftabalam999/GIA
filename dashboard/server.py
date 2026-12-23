@@ -500,6 +500,12 @@ def _ensure_network_access(*ports: int) -> None:
                 pass
         return False
 
+    for port in ports:
+        _open_linux_port(port, _privileged)
+
+
+def _open_linux_port(port: int, _privileged) -> None:
+    import subprocess
     try:  # ufw
         r = subprocess.run(["ufw", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         if "active" in r.stdout.lower():
@@ -535,8 +541,6 @@ def _ensure_network_access(*ports: int) -> None:
                 print(f"[Dashboard] Run manually:  sudo iptables -A INPUT -p tcp --dport {port} -j ACCEPT")
     except FileNotFoundError:
         pass  # no iptables means firewall is probably off — nothing to do
-
-
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -679,6 +683,8 @@ def _read(name: str) -> str:
 # limit is that an attacker's cost grows while a person who mistypes their key
 # twice never notices it exists.
 _TOKEN_TTL_SECONDS = 12 * 3600
+# A paired phone signs itself in again without the code; not for ever.
+_DEVICE_TTL_SECONDS = 7 * 24 * 3600
 _LOGIN_MAX_TRIES   = 6
 _LOGIN_WINDOW      = 300.0      # seconds the counter looks back over
 _LOGIN_LOCKOUT     = 300.0      # seconds an address waits after using them up
@@ -726,6 +732,7 @@ class DashboardServer:
         self._token_keys: dict[str, str]  = {}   # auth_token → session_key
         self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
         self._clients: set[WebSocket]     = set()
+        self._sockets: dict[WebSocket, str] = {}         # open connection -> its token
         self._history: list[dict]         = []
         self._command_queue               = asyncio.Queue()
         self._wake_callback               = None
@@ -940,7 +947,7 @@ class DashboardServer:
             self._tokens[tok] = time.time()
             self._token_keys[tok] = key
             self._aes_key(key)
-            self._device_sessions[dev_tok] = {"session_key": key}
+            self._device_sessions[dev_tok] = {"session_key": key, "paired": time.time()}
 
             if self._connect_callback:
                 self._connect_callback()
@@ -973,7 +980,11 @@ class DashboardServer:
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400)
             dev_tok = (body.get("device_token") or "").strip()
-            if not dev_tok or dev_tok not in self._device_sessions:
+            device = self._device_sessions.get(dev_tok) if dev_tok else None
+            if device and time.time() - device["paired"] > _DEVICE_TTL_SECONDS:
+                self._device_sessions.pop(dev_tok, None)
+                device = None
+            if device is None:
                 return JSONResponse({"ok": False}, status_code=401)
             session_key = self._device_sessions[dev_tok]["session_key"]
             tok = secrets.token_urlsafe(32)
@@ -1010,6 +1021,15 @@ class DashboardServer:
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}
             if keep is not None:
                 self._tokens[mine] = keep
+            # A connection already open was checked when it opened and never again.
+            for ws, tok in list(self._sockets.items()):
+                if tok != mine:
+                    self._sockets.pop(ws, None)
+                    self._clients.discard(ws)
+                    try:
+                        await ws.close(code=4001)
+                    except Exception:
+                        pass
             return JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
 
         @app.post("/api/command")
@@ -1048,6 +1068,7 @@ class DashboardServer:
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
+            self._sockets[websocket] = tok
             asyncio.create_task(self.broadcast(
                 {"type": "sys", "text": "Phone microphone live."}
             ))
@@ -1063,6 +1084,7 @@ class DashboardServer:
             except WebSocketDisconnect:
                 pass
             finally:
+                self._sockets.pop(websocket, None)
                 asyncio.create_task(self.broadcast(
                     {"type": "sys", "text": "Phone microphone stopped."}
                 ))
@@ -1162,6 +1184,7 @@ class DashboardServer:
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
+            self._sockets[websocket] = tok
             self._clients.add(websocket)
             for entry in self._history[-50:]:
                 try:
@@ -1182,6 +1205,7 @@ class DashboardServer:
                 pass
             finally:
                 self._clients.discard(websocket)
+                self._sockets.pop(websocket, None)
 
         return app
 

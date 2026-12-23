@@ -90,6 +90,7 @@ class ProvidersOverlay(_HudOverlay):
     # (provider id, [(value, label), ...]) from a worker that went and asked an
     # endpoint what it offers.
     _models_ready = pyqtSignal(str, list)
+    _said = pyqtSignal(str, str, str)        # provider, text, colour - from a worker thread
     _OW = 760                       # the window's own minimum is 820
 
     # Which provider fills each slot, and what the slot is FOR — in the words
@@ -122,6 +123,7 @@ class ProvidersOverlay(_HudOverlay):
         # nothing in this folder may run before somebody opens it.
         self._live_ready.connect(self._on_live_ready)
         self._models_ready.connect(self._on_models_ready)
+        self._said.connect(self._say)
         self._model_cache: dict[str, list] = {}
         self._fetching: set = set()
         for _kind in ("tts", "stt", "llm"):
@@ -330,7 +332,10 @@ class ProvidersOverlay(_HudOverlay):
             finally:
                 self._fetching.discard(pid)
             if items:
-                self._models_ready.emit(pid, items)
+                try:
+                    self._models_ready.emit(pid, items)
+                except RuntimeError:        # the panel was closed meanwhile
+                    pass
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -355,7 +360,11 @@ class ProvidersOverlay(_HudOverlay):
         def report(ok, msg):
             colour = C.TEXT_DIM if ok is None else (C.GREEN if ok else C.RED)
             mark = "" if ok is None else ("✓  " if ok else "✕  ")
-            QTimer.singleShot(0, lambda: self._say(pid, mark + msg, colour))
+            # A timer started on a worker thread never fires there: a signal does.
+            try:
+                self._said.emit(pid, mark + msg, colour)
+            except RuntimeError:            # the panel was closed meanwhile
+                pass
 
         threading.Thread(target=lambda: fn(values, report), daemon=True).start()
 

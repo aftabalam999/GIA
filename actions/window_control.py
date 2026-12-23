@@ -21,7 +21,7 @@ WHERE IT WORKS
     monitors, any scaling; the invisible resize border Windows 10/11 adds is
     taken into account, so a half really is a half). Linux (X11): with wmctrl
     and xdotool installed. macOS: through System Events (minimise, maximise,
-    halves, front). What a system cannot do is said, not pretended.
+    halves, front, the list, closing the others). What a system cannot do is said, not pretended.
 """
 from __future__ import annotations
 
@@ -279,32 +279,94 @@ def _linux_do(action: str, wid: str, monitor: str = "") -> tuple[bool, str]:
 
 # ── macOS: System Events ──────────────────────────────────────────────────────
 
+def _mac_apps() -> list[tuple[str, int]]:
+    """[(name, pid)] of the open applications with a window, last used first,
+    without the assistant and the terminal it runs in."""
+    from core import appidentity
+    import Quartz
+    own = appidentity.own_pids()
+    rows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionAll | Quartz.kCGWindowListExcludeDesktopElements, 0) or []
+    shown = {int(w["kCGWindowOwnerPID"]) for w in rows
+             if w.get("kCGWindowLayer") == 0 and w["kCGWindowBounds"]["Width"] > 100
+             and w["kCGWindowBounds"]["Height"] > 60}
+    return [(n, p) for n, p in appidentity.mac_used_order() if p in shown and p not in own]
+
+
+def _mac_ask(script: str) -> tuple[bool, str]:
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+    if r.returncode == 0:
+        return True, r.stdout.strip()
+    err = r.stderr.strip()
+    if "-1719" in err or "-25211" in err or "assistive" in err:
+        return False, ("macOS has not allowed GIA to control windows - System Settings > Privacy & "
+                       "Security > Accessibility, for the app GIA is started from")
+    if "-1743" in err:
+        return False, ("macOS has not allowed GIA to use System Events - System Settings > Privacy & "
+                       "Security > Automation")
+    return False, err[-160:] or "macOS refused"
+
+
 def _mac_do(action: str, app: str) -> tuple[bool, str]:
-    if not app:
-        return False, "on macOS, say which application"
-    name = app.replace('"', "")
-    scripts = {
-        "minimize": f'tell application "System Events" to set value of attribute "AXMinimized" '
-                    f'of every window of process "{name}" to true',
-        "restore": f'tell application "System Events" to set value of attribute "AXMinimized" '
-                   f'of every window of process "{name}" to false',
-        "focus": f'tell application "{name}" to activate',
-        "maximize": f'tell application "Finder" to set b to bounds of window of desktop\n'
-                    f'tell application "{name}" to set bounds of front window to b',
-        "snap_left": f'tell application "Finder" to set b to bounds of window of desktop\n'
-                     f'tell application "{name}" to set bounds of front window to '
-                     f'{{item 1 of b, item 2 of b, (item 3 of b) div 2, item 4 of b}}',
-        "snap_right": f'tell application "Finder" to set b to bounds of window of desktop\n'
-                      f'tell application "{name}" to set bounds of front window to '
-                      f'{{(item 3 of b) div 2, item 2 of b, item 3 of b, item 4 of b}}',
-    }
-    if action not in scripts:
-        return False, "moving a window to another monitor is not supported on macOS yet"
-    ok = subprocess.run(["osascript", "-e", scripts[action]], capture_output=True,
-                        timeout=10).returncode == 0
-    return ok, {"minimize": "minimized", "restore": "restored", "focus": "brought to the front",
-                "maximize": "maximized", "snap_left": "on the left half",
-                "snap_right": "on the right half"}[action]
+    """Through System Events by process id - a Mac app's process is often not
+    called what the app is ("Visual Studio Code" runs as "Code"), and most
+    apps have no scripting of their own - and read back afterwards."""
+    from core import appidentity
+    apps = _mac_apps()
+    if app:
+        pids = [m.pid for m in appidentity.running(app) if not m.is_self]
+        target = next(((n, p) for n, p in apps if p in pids), None)
+        if target is None:
+            return False, f"{app} has no open window"
+    elif apps:
+        target = apps[0]
+    else:
+        return False, "there is no window to act on"
+    name, pid = target
+    proc = f"(first process whose unix id is {pid})"
+
+    if action == "focus":
+        subprocess.run(["open", "-a", name], capture_output=True, timeout=10)
+        for _ in range(15):
+            if appidentity.mac_frontmost()[1] == pid:
+                return True, "brought to the front"
+            time.sleep(0.2)
+        return False, f"{name} did not come to the front"
+
+    if action in ("minimize", "restore"):
+        want = "true" if action == "minimize" else "false"
+        ok, said = _mac_ask(
+            f'tell application "System Events" to tell {proc}\n'
+            f'repeat with w in windows\ntry\nset value of attribute "AXMinimized" of w to {want}\n'
+            f'end try\nend repeat\ndelay 0.7\n'
+            f'return value of attribute "AXMinimized" of windows\nend tell')
+        if not ok:
+            return False, said
+        if not said or ("false" if want == "true" else "true") in said:
+            return False, f"{name}'s window did not change"
+        return True, "minimized" if action == "minimize" else "restored"
+
+    if action in ("maximize", "snap_left", "snap_right"):
+        from AppKit import NSScreen
+        whole, free = NSScreen.screens()[0].frame(), NSScreen.screens()[0].visibleFrame()
+        x, y = int(free.origin.x), int(whole.size.height - free.origin.y - free.size.height)
+        w, h = int(free.size.width), int(free.size.height)
+        if action != "maximize":
+            w //= 2
+            x += w if action == "snap_right" else 0
+        ok, said = _mac_ask(
+            f'tell application "System Events" to tell {proc}\nset w to window 1\n'
+            f'set position of w to {{{x}, {y}}}\nset size of w to {{{w}, {h}}}\n'
+            f'set position of w to {{{x}, {y}}}\ndelay 0.4\n'
+            f'return (position of w) & (size of w)\nend tell')
+        if not ok:
+            return False, said
+        got = [int(float(v)) for v in said.replace(" ", "").split(",") if v]
+        if len(got) != 4 or any(abs(a - b) > 40 for a, b in zip(got, (x, y, w, h))):
+            return False, f"{name}'s window did not take that size (it is now {said})"
+        return True, {"maximize": "maximized", "snap_left": "on the left half",
+                      "snap_right": "on the right half"}[action]
+    return False, "moving a window to another monitor is not supported on macOS yet"
 
 
 # ── one app's sound (Windows) ─────────────────────────────────────────────────
@@ -351,13 +413,15 @@ def _close_others(keep: list[str]) -> str:
     once is not something to do on a misheard word - then closed politely one
     by one (computer_control._close_app: their own close, so unsaved work asks
     to be saved)."""
-    if _OS != "Windows":
-        return outcome.failed("window_control", "closing everything else is supported on Windows only")
+    if _OS not in ("Windows", "Darwin"):
+        return outcome.failed("window_control", "closing everything else is not supported on this system")
     from core import appidentity, confirm, screenview
     folded = [appidentity.fold(k) for k in keep if str(k).strip()]
     own = appidentity.own_pids()
     apps: dict[str, str] = {}
-    for row in screenview.taskbar_windows():
+    rows = ([{"pid": pid, "process": name} for name, pid in _mac_apps()] if _OS == "Darwin"
+            else screenview.taskbar_windows())
+    for row in rows:
         if row.get("pid") in own:
             continue                           # the assistant, and what it runs in
         name = _label(row)
@@ -396,8 +460,11 @@ def window_control(parameters: dict, player=None, **_ignored) -> str:
                 keep = [k.strip() for k in keep.replace(" and ", ",").split(",")]
             return _close_others(list(keep))
         if action == "list":
+            if _OS == "Darwin":
+                names = list(dict.fromkeys(n for n, _ in _mac_apps()))
+                return outcome.done("window_control", open=", ".join(names) or "nothing")
             if _OS != "Windows":
-                return outcome.failed("window_control", "listing windows is supported on Windows only")
+                return outcome.failed("window_control", "listing windows is not supported on this system")
             from core import screenview
             rows = screenview.taskbar_windows()
             return outcome.done("window_control", open=", ".join(

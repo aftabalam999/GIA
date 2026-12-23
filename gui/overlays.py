@@ -76,7 +76,7 @@ class SetupOverlay(QWidget):
             return w
 
         layout.addWidget(_lbl("◈  INITIALISATION REQUIRED", 13, True))
-        layout.addWidget(_lbl("Configure J.A.R.V.I.S. before first boot.", 9, color=C.PRI_DIM))
+        layout.addWidget(_lbl("Configure GIA before first boot.", 9, color=C.PRI_DIM))
         layout.addSpacing(6)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
@@ -497,6 +497,10 @@ class CustomizeOverlay(QWidget):
         if self.on_preview and self._sel_color != self._initial_color:
             self.on_preview(self._initial_color)
         self.hide()
+
+    # Closed by another pop-up opening is a cancel too: hiding alone left the
+    # previewed colour on screen though it was never saved.
+    _do_close = _cancel
 
     def _save(self):
         name = "GIA"

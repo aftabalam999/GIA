@@ -417,6 +417,9 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
             return f"Not found: {target.name}"
         if not new_name:
             return "No new name provided."
+        if new_name in (".", "..") or any(c in new_name for c in "/\\"):
+            return (f"'{new_name}' is a path, not a name, so nothing was renamed. "
+                    f"To put it in another folder, use move.")
 
         new_path = target.parent / new_name
         if new_path.exists():

@@ -627,6 +627,20 @@ def _mac_tab_before(name: Optional[str]):
     return {w[0]: w[1:4] for w in wins} if isinstance(wins, list) else {}
 
 
+def front_page_url() -> str:
+    """The address of the tab in front of the browser the user used last, or
+    "" when no browser here can be asked (macOS, scriptable browsers)."""
+    if _OS != "Darwin":
+        return ""
+    by_app = {str(app).lower(): key for key, app in _MAC_APP_NAMES.items() if key in _MAC_SCRIPTABLE}
+    for app, _pid in appidentity.mac_used_order():
+        key = by_app.get(str(app).lower())
+        if key:
+            wins = _mac_windows(key)
+            return wins[0][2] if isinstance(wins, list) and wins else ""
+    return ""
+
+
 def _mac_verify_page(name: str, url: str, before=None) -> Optional[str]:
     """Wait for the requested page in the browser in front and say what it
     really shows. None when it cannot be asked (not a Mac, not scriptable).

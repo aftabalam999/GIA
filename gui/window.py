@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
     _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
+    _phone_sig      = pyqtSignal()           # a phone paired (dashboard thread)
     _apps_sig       = pyqtSignal(list)       # Deck: the open apps, looked up off the UI thread
     _video_open_sig  = pyqtSignal(str, str, bool, str)  # video, title, muted, audio
     _image_open_sig  = pyqtSignal(str, str)   # still picture on the HUD: path, title
@@ -419,6 +420,7 @@ class MainWindow(QMainWindow):
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
         self._cam_stream_sig.connect(self._on_cam_stream)
+        self._phone_sig.connect(self._on_phone_connected)
         self._cam_frame_sig.connect(self._on_cam_frame)
         self._wake_btns_sig.connect(self._refresh_wake_btns)
         self._video_open_sig.connect(self._on_video_open)
@@ -433,6 +435,7 @@ class MainWindow(QMainWindow):
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
         self._cam_stop = threading.Event()
+        self._cam_thread = None
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -482,7 +485,10 @@ class MainWindow(QMainWindow):
         if start:
             self._hud_cam_stack.setCurrentIndex(1)
         else:
-            self._hud_cam_stack.setCurrentIndex(0)
+            # Only the camera's own page: a video or picture that took the
+            # centre meanwhile was covered by the avatar here.
+            if self._hud_cam_stack.currentIndex() == 1:
+                self._hud_cam_stack.setCurrentIndex(0)
             self._cam_live_lbl.clear()
 
     def _on_cam_frame(self, data: bytes) -> None:
@@ -498,12 +504,19 @@ class MainWindow(QMainWindow):
                 )
 
     def start_camera_stream(self) -> None:
-        self._cam_stop.clear()
         self._cam_stream_sig.emit(True)
-        t = threading.Thread(target=self._cam_loop, daemon=True, name="cam-stream")
-        t.start()
+        if self._cam_thread is not None and self._cam_thread.is_alive() and not self._cam_stop.is_set():
+            return                          # already running: one loop per camera
+        # Its own stop flag: clearing a shared one revived a loop that was
+        # just ending, and two of them then read the same camera.
+        before, self._cam_stop = self._cam_thread, threading.Event()
+        self._cam_thread = threading.Thread(target=self._cam_loop, args=(self._cam_stop, before),
+                                            daemon=True, name="cam-stream")
+        self._cam_thread.start()
 
-    def _cam_loop(self) -> None:
+    def _cam_loop(self, stop, before=None) -> None:
+        if before is not None:
+            before.join(timeout=3)          # the camera is free once that one ended
         try:
             import cv2
             # Reuse camera index detected by screen_processor (cached in api_keys.json)
@@ -526,7 +539,7 @@ class MainWindow(QMainWindow):
             # warm-up frames
             for _ in range(5):
                 cap.read()
-            while not self._cam_stop.wait(0.033) and cap.isOpened():
+            while not stop.wait(0.033) and cap.isOpened():
                 ret, frame = cap.read()
                 if ret and frame is not None:
                     _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 65])
@@ -535,7 +548,8 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[Camera] Stream error: {e}")
         finally:
-            self._cam_stream_sig.emit(False)
+            if self._cam_stop is stop:      # else a newer stream has the screen
+                self._cam_stream_sig.emit(False)
 
     def stop_camera_stream(self) -> None:
         self._cam_stop.set()
@@ -2534,8 +2548,15 @@ class MainWindow(QMainWindow):
             threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
 
     def notify_phone_connected(self) -> None:
-        if self._remote_overlay and self._remote_overlay.isVisible():
-            self._remote_overlay.mark_connected()
+        """From the dashboard's thread: only a signal may cross to this one."""
+        self._phone_sig.emit()
+
+    def _on_phone_connected(self) -> None:
+        try:
+            if self._remote_overlay and self._remote_overlay.isVisible():
+                self._remote_overlay.mark_connected()
+        except RuntimeError:                # that pop-up is already gone
+            self._remote_overlay = None
 
     def _open_remote(self):
         if not self.on_remote_clicked:
@@ -2902,7 +2923,8 @@ class MainWindow(QMainWindow):
         cfg = _read_full_config()
         if self._customize_overlay:
             try:
-                self._customize_overlay.hide()
+                if self._customize_overlay.isVisible():
+                    self._customize_overlay._do_close()
             except RuntimeError:
                 pass
         cw = self.centralWidget()
@@ -2979,6 +3001,10 @@ class MainWindow(QMainWindow):
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
                     "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+    # Not the ones whose worker threads report back to them (providers, audio
+    # test, plugin test): a signal into a panel being deleted ends the process.
+    _FREED_WHEN_CLOSED = ("CustomizeOverlay", "PluginManagerOverlay", "MemoryOverlay",
+                          "RemoteKeyOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3005,6 +3031,10 @@ class MainWindow(QMainWindow):
         """Show a pop-up: the others close, the drawers close, and it is
         fitted between the header and the dock - now and on every resize."""
         self._close_popups(keep=ov)
+        # Closed ones were only hidden, and stayed in memory for good.
+        for old in self._popups():
+            if old is not ov and not old.isVisible() and type(old).__name__ in self._FREED_WHEN_CLOSED:
+                old.deleteLater()
         self._close_setup()
         self._close_controls()
         if w is None or h is None:

@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from datetime import datetime
 
-from config import get_os, is_windows, is_mac, is_linux
+from config import is_windows, is_mac, is_linux
 
 _CNW: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -639,6 +639,21 @@ def _system_shutdown() -> None:
         subprocess.run(["systemctl", "poweroff"])
 
 
+def _ask_shutdown(steam_path: Path, speak=None) -> str:
+    """Turning the computer off is the user's to confirm on screen, as it is in
+    computer_settings - a misheard word used to be enough here."""
+    from core import confirm
+
+    def run() -> str:
+        threading.Thread(target=_watch_and_shutdown, daemon=True,
+                         kwargs={"steam_path": steam_path, "speak": speak}).start()
+        return "Confirmed: the computer will shut down when the Steam download finishes."
+
+    return confirm.request(key="shutdown_after_download", title="Shut down when the download finishes",
+                           detail="The computer turns itself off after Steam is done. Unsaved work is lost.",
+                           run=run)
+
+
 def _watch_and_shutdown(steam_path: Path, speak=None,
                         check_interval: int = 30, timeout_hours: int = 12):
     print("[GameUpdater]...")
@@ -1003,12 +1018,7 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
                             steam_path, game_name=game_name, app_id=app_id
                         )
                         if shutdown:
-                            threading.Thread(
-                                target=_watch_and_shutdown,
-                                kwargs={"steam_path": steam_path, "speak": speak},
-                                daemon=True
-                            ).start()
-                            msg += " Auto-shutdown enabled."
+                            msg += " " + _ask_shutdown(steam_path, speak)
                         if player: player.write_log(f"[GameUpdater] {msg[:100]}")
                         if speak:  speak(msg)
                         return msg
@@ -1023,12 +1033,7 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
                         results.append(f"Steam: {_update_steam_games(steam_path)}")
 
                 if shutdown:
-                    threading.Thread(
-                        target=_watch_and_shutdown,
-                        kwargs={"steam_path": steam_path, "speak": speak},
-                        daemon=True
-                    ).start()
-                    results.append("Auto-shutdown enabled.")
+                    results.append(_ask_shutdown(steam_path, speak))
 
         if platform in ("epic", "both"):
             if is_linux():

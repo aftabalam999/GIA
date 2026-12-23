@@ -40,7 +40,7 @@ at startup. The model picks the tool from what you say.
 | Tool | What it does |
 |---|---|
 | `open_app` | Opens a program, matched by meaning against the programs actually installed ("calculadora", "vs code") |
-| `window_control` | Minimise, maximise, restore, snap left/right, focus, move to another monitor, list windows, one app's volume — by the app's name, never the assistant's own window |
+| `window_control` | Minimise, maximise, restore, snap left/right, focus, list windows, close all the others — by the app's name, never the assistant's own window. Moving to another monitor and one app's volume: Windows only |
 | `computer_control` | Type, press keys, scroll, take screenshots, close an app by name, and **`click_on`**: click the thing you name and check that it worked (see below) |
 | `computer_settings` | Volume, mute, brightness, media keys, fullscreen and other system controls |
 | `desktop_control` | Wallpaper (file, URL or an image search) and tidying the desktop |
@@ -57,7 +57,7 @@ at startup. The model picks the tool from what you say.
 | `background_tasks` | Long work — research, reports — that runs while you keep talking |
 | `video_player` | Plays a video or shows a picture in the HUD, or plays it in your browser |
 | `youtube_video` | Plays, summarises and looks up YouTube videos |
-| `flight_finder` | Searches Google Flights and reads out the best options |
+| `flight_finder` | Opens Google Flights for your trip in your browser and reads the options from the screen |
 | `game_updater` | Installs, updates and schedules Steam and Epic games |
 
 Tools tied to the live session are declared in `main.py`: `screen_process` (look at
