@@ -26,6 +26,10 @@ WHAT A CLICK GOES THROUGH HERE
        to mouse coordinates through the monitor's real size.
     2. CLICK. Through core/screenact.py, which refuses to click the assistant's
        own window, a disabled control or a point off the screen.
+       Between the two, on a Mac: the window is read by the Mac itself
+       (core/screentext.py), and the exact words are clicked where they stand.
+       A page in Chrome does not go through any of this once the user has
+       connected Chrome: see core/chromelink.py.
     3. CHECK. The screen is read again once it settles. A strong sign from the
        tree (the item is now selected, the window title now names it) settles
        it; otherwise a vision model compares before and after, with the click
@@ -44,6 +48,7 @@ NEVER RAISES. Every step is guarded; a failure becomes a sentence.
 from __future__ import annotations
 
 import io
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -204,6 +209,131 @@ def tree_candidates(view, target: str, *, role: str = "", within: str = "") -> l
 
 
 # ---------------------------------------------------------------------------
+# Reading the window on this computer (macOS)
+# ---------------------------------------------------------------------------
+@dataclass
+class _Text:
+    """Words found in the window by the Mac's own text reader. Shaped like a tree
+    element where the choosing code looks at one."""
+    line: str
+    left: int
+    top: int
+    width: int
+    height: int
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return self.left + self.width // 2, self.top + self.height // 2
+
+
+def _window_image(view, shot: _Shot):
+    """(the front window's part of the picture, its left, its top)."""
+    mon = shot.monitor
+    left, top, width, height = view.window_rect
+    x0, y0 = max(left, mon["left"]), max(top, mon["top"])
+    x1 = min(left + width, mon["left"] + mon["width"])
+    y1 = min(top + height, mon["top"] + mon["height"])
+    if x1 - x0 < 40 or y1 - y0 < 40:
+        return shot.image, mon["left"], mon["top"]
+    box = [int(v * shot.px) for v in (x0 - mon["left"], y0 - mon["top"],
+                                      x1 - mon["left"], y1 - mon["top"])]
+    return shot.image.crop(box), x0, y0
+
+
+def _texts(view, shot: _Shot, want: str) -> list[_Text]:
+    from core import screentext, screenview
+    image, x0, y0 = _window_image(view, shot)
+    lines = screentext.find(image, want)
+    if not lines:
+        return []
+    own = screenview.own_visible_regions()      # GIA's log repeats what was said
+    out = []
+    for l in lines:
+        t = _Text(l.text, int(x0 + l.left * image.width / shot.px), int(y0 + l.top * image.height / shot.px),
+                  max(1, int((l.right - l.left) * image.width / shot.px)),
+                  max(1, int(l.height * image.height / shot.px)))
+        cx, cy = t.center
+        if not any(a <= cx <= a + w and b <= cy <= b + h for a, b, w, h in own):
+            out.append(t)
+    return out
+
+
+def text_candidates(ctx: _Ctx, view, shot: _Shot) -> list:
+    """Places in the front window that show the name, best first, as (rank, text)."""
+    want = fold(ctx.target)
+    found = _texts(view, shot, ctx.target)
+    if ctx.within and found:
+        heads = sorted(_texts(view, shot, ctx.within), key=lambda t: (len(t.line), t.top))
+        if heads:
+            found = [t for t in found if t.top > heads[0].top and _below_heading(t, heads[0])]
+    out = []
+    for t in found:
+        rank = _match_rank(t.line, want)
+        out.append((CONTAINS if rank is None else min(rank, CONTAINS), t))
+    out.sort(key=lambda r: (r[0], r[1].top))
+    return out
+
+
+_PLACE = re.compile(r"^(?:the )?(top|centre|center|middle|bottom)[ -](left|middle|right)$")
+
+
+def _place(t, view) -> str:
+    """'top left' ... 'bottom right': a ninth of the window."""
+    left, top, width, height = view.window_rect
+    cx, cy = t.center
+    across = "left" if cx < left + width / 3 else "right" if cx > left + width * 2 / 3 else "middle"
+    down = "top" if cy < top + height / 3 else "bottom" if cy > top + height * 2 / 3 else "centre"
+    return f"{down} {across}"
+
+
+def _which(ctx: _Ctx, rivals: list, view) -> str:
+    """The question when nothing tells equal matches apart."""
+    said = [f"'{(getattr(t, 'line', '') or t.name)[:50]}' ({_place(t, view)})" for t in rivals[:5]]
+    return outcome.ask("click", f"'{ctx.target}' is shown in {len(rivals)} places: {'; '.join(said)} - which "
+                       f"one? (then call again with 'within' set to that place, for example "
+                       f"'{_place(rivals[0], view)}')", app=view.app)
+
+
+def _look_alike(a, b) -> float:
+    """How much of two pictures of the same size differs, 0-1."""
+    from PIL import ImageChops
+    if a.size != b.size:
+        return 1.0
+    small = (320, max(1, int(320 * a.height / a.width)))
+    diff = ImageChops.difference(a.convert("L").resize(small), b.convert("L").resize(small))
+    hist = diff.histogram()
+    return sum(hist[16:]) / float(small[0] * small[1])
+
+
+def _text_confirms(ctx: _Ctx, view, before: _Shot, after: _Shot, again: Optional[_Shot]) -> str:
+    """A sign, read on this computer, that the window reacted; or ''.
+
+    New words are the sign. `again` is a second look from before the click: where
+    the window changes by itself (a video, an advert), new words mean nothing."""
+    from core import screentext
+    a, _, _ = _window_image(view, before)
+    b, _, _ = _window_image(view, after)
+    if again is None or _look_alike(a, b) == 0.0:
+        return ""
+    idle, _, _ = _window_image(view, again)
+    was, now = screentext.read(a), screentext.read(b)
+    if was is None or now is None:
+        return ""
+    had = {fold(l.text) for l in was}
+
+    def moves(l) -> bool:
+        box = (int(l.left * a.width), int(l.top * a.height), int(l.right * a.width) + 1,
+               int(l.bottom * a.height) + 1)
+        return _look_alike(a.crop(box), idle.crop(box)) > 0.02
+
+    new = [l.text for l in now if len(fold(l.text)) > 2 and fold(l.text) not in had and not moves(l)]
+    named = [t for t in new if fold(ctx.target) in fold(t)]
+    if len(new) >= 2 or named:
+        return f"the window now shows: {', '.join((named + new)[:3])[:120]}"
+    return ""
+
+
+# ---------------------------------------------------------------------------
 # Vision: a box on Gemini's own grid, converted through the monitor's real size
 # ---------------------------------------------------------------------------
 def _png(image) -> tuple[bytes, float]:
@@ -233,7 +363,13 @@ def _mark(image, shot: _Shot, point: tuple[int, int], *, cross: bool = False):
     return marked
 
 
+_vision_off_until = 0.0         # after no answer: every wait costs up to 25 seconds
+
+
 def _ask_vision(images: list, prompt: str) -> Optional[dict]:
+    global _vision_off_until
+    if time.monotonic() < _vision_off_until:
+        return None
     try:
         from google.genai import types as gtypes
         from core import gemini
@@ -245,6 +381,7 @@ def _ask_vision(images: list, prompt: str) -> Optional[dict]:
         resp = gemini.call(parts, tier=gemini.SMART, timeout_ms=VISION_TIMEOUT_MS,
                            vision=True)
         if resp is None:
+            _vision_off_until = time.monotonic() + 120
             return None
         value = gemini.parse_json((getattr(resp, "text", None) or "").strip(),
                                   default=None)
@@ -407,6 +544,7 @@ def _press(ctx: _Ctx, target) -> Any:
 def _attempt(ctx: _Ctx, view, before_shot: Optional[_Shot], *, via: str,
              element=None, point=None, label: str = "") -> _Attempt:
     from core import screenact, screenview
+    again = _shot(view) if via == "text" and before_shot is not None else None
     if element is not None:
         act = _press(ctx, element)
         att = _Attempt(via, element.center, element.label, act)
@@ -427,6 +565,10 @@ def _attempt(ctx: _Ctx, view, before_shot: Optional[_Shot], *, via: str,
     if before_shot is not None:
         after_shot = _shot(after)
         if after_shot is not None:
+            sign = _text_confirms(ctx, view, before_shot, after_shot, again) if via == "text" else ""
+            if sign:
+                att.hit, att.worked, att.seen = True, True, sign
+                return att
             vision_verify(ctx, before_shot, after_shot.image, att)
     if att.worked is None and screenview.changed(view, after):
         att.seen = att.seen or "the screen changed after the click"
@@ -441,7 +583,13 @@ def click_named(target: str, *, within: str = "", role: str = "", app: str = "",
     if not target:
         return outcome.failed(action, "nothing was named to click")
     try:
-        from core import screenact
+        # A page in Chrome, when the user connected it: by name, inside the page.
+        # It needs no permission to move the mouse, so it comes before asking.
+        from core import chromelink, screenact
+        if button != "right" and chromelink.applies(app):
+            said = chromelink.click(target, within=(within or "").strip(), clicks=clicks)
+            if said is not None:
+                return said
         ok, why = screenact.available()
         if not ok:
             return outcome.failed(action, why)
@@ -460,14 +608,42 @@ def click_named(target: str, *, within: str = "", role: str = "", app: str = "",
                 target=target)
 
         before = _shot(view)
+        # "top left" is the answer to our own question about equal matches.
+        place = _PLACE.match(ctx.within.lower())
+        if place:
+            place = f"{place.group(1).replace('center', 'centre').replace('middle', 'centre')} {place.group(2)}"
+            ctx.within = ""
         candidates = tree_candidates(view, target, role=role, within=ctx.within)
+        if place:
+            candidates = [c for c in candidates if _place(c[1], view) == place]
         first: Optional[_Attempt] = None
+        in_tree = bool(candidates) and candidates[0][0] <= CONTAINS
 
-        if candidates and candidates[0][0] <= CONTAINS:
+        # Not named in the tree, or only as part of something else: read the
+        # window on this computer before asking a model that may not answer.
+        texts = []
+        if before is not None and (not in_tree or candidates[0][0] > WORD):
+            texts = text_candidates(ctx, view, before)
+            if place:
+                texts = [c for c in texts if _place(c[1], view) == place]
+            if in_tree and texts and texts[0][0] >= candidates[0][0]:
+                texts = []
+
+        if texts:
+            chosen = texts[0][1]
+            rivals = _ambiguous(texts)
+            if rivals:
+                chosen = vision_choose(ctx, before, rivals)
+                if chosen is None:
+                    return _which(ctx, rivals, view)
+            first = _attempt(ctx, view, before, via="text", point=chosen.center, label=chosen.line[:80])
+        elif in_tree:
             chosen = candidates[0][1]
             rivals = _ambiguous(candidates)
             if rivals and before is not None:
-                chosen = vision_choose(ctx, before, rivals) or chosen
+                chosen = vision_choose(ctx, before, rivals)
+                if chosen is None:          # nobody to tell them apart: not a coin toss
+                    return _which(ctx, rivals, view)
             first = _attempt(ctx, view, before, via="accessibility", element=chosen)
         elif before is not None:
             point, label = vision_locate(ctx, before)

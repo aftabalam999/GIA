@@ -8,6 +8,7 @@ day when every one of them answered "503" no message could be sent.
 """
 from __future__ import annotations
 
+import difflib
 import io
 import platform
 from dataclasses import dataclass
@@ -49,7 +50,17 @@ def warm() -> None:
         read(image, hindi=True)
 
 
-def read(image, hindi: bool = False) -> list[Line] | None:
+def find(image, want: str) -> list[Line] | None:
+    """Every place in the picture that shows `want`: the box of those words alone,
+    with the whole line as its text. A menu bar is read as one line ("Home
+    Pricing Help"), and the middle of that line is not "Help"."""
+    words = " ".join(want.split())
+    if not words:
+        return []
+    return read(image, hindi=any("\u0900" <= c <= "\u097f" for c in words), _want=words)
+
+
+def read(image, hindi: bool = False, _want: str = "") -> list[Line] | None:
     """Every line of text in a PIL image, top to bottom. None when it cannot be
     read here, which is different from [] (read, and there is no text). `hindi`
     when Devanagari is expected: a few such words in an English window are
@@ -85,6 +96,21 @@ def read(image, hindi: bool = False) -> list[Line] | None:
                 if not best:
                     continue
                 b = seen.boundingBox()
+                if _want:
+                    text = str(best[0].string())
+                    at = text.lower().find(_want.lower())
+                    if at < 0:
+                        # One letter read wrongly in a long name is still that name.
+                        if len(_want) < 5 or difflib.SequenceMatcher(
+                                None, text.lower(), _want.lower()).ratio() < 0.88:
+                            continue
+                    elif len(text) > len(_want):
+                        # Counted the way macOS counts, in UTF-16 units.
+                        units = lambda s: len(s.encode("utf-16-le")) // 2   # noqa: E731
+                        part, _err = best[0].boundingBoxForRange_error_(
+                            (units(text[:at]), units(text[at:at + len(_want)])), None)
+                        if part is not None:
+                            b = part.boundingBox()
                 out.append(Line(str(best[0].string()), b.origin.x,
                                 1 - b.origin.y - b.size.height,
                                 b.origin.x + b.size.width, 1 - b.origin.y))

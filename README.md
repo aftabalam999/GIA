@@ -73,12 +73,14 @@ the screen or webcam), `system_status`, `save_memory`, `recall_memory`, `undo`,
 1. **Find.** The front window's accessibility tree (`core/screenview.py`) is searched
    for the name, so the element's exact rectangle is clicked. On macOS, Chrome and
    Electron apps (Slack, Discord, VS Code…) are asked to expose their page content
-   first. If the name is not in the tree, a vision model returns a box on Gemini's
-   0–1000 grid, which is converted through the monitor's real size (correct on Retina
-   and on a second monitor).
+   first. If the name is not in the tree, a Mac reads the window itself
+   (`core/screentext.py`, offline, English and Hindi) and the exact words are clicked.
+   Only then is a vision model asked for a box on Gemini's 0–1000 grid, which is
+   converted through the monitor's real size. A page in a
+   [connected Chrome](#-connecting-chrome-optional) skips all of this.
 2. **Pick.** When the same name appears in several places (a DM entry and a mention in
    a message), each is numbered on a screenshot and the model picks the one a person
-   would click. `within` ("Direct messages") narrows it directly.
+   would click; if it cannot, GIA asks you. `within` ("Direct messages") narrows it directly.
 3. **Click** through `core/screenact.py`, which refuses the assistant's own window,
    disabled controls and points off the screen.
 4. **Check.** The screen is compared before and after. If the click missed, the target
@@ -306,6 +308,8 @@ GIA/
 │   ├── screenview.py    # The screen as data (accessibility tree, OCR fallback)
 │   ├── screenact.py     # Clicks, keys and typing on real elements
 │   ├── smartclick.py    # Click by name, then verify on screen
+│   ├── chromelink.py    # The user's own Chrome, through MCP
+│   ├── mcpclient.py     # A small MCP client (stdio)
 │   ├── appidentity.py   # Matching spoken app names to running programs
 │   ├── tasks/           # Background task engine, research method, task tools
 │   ├── routines/        # Routine store, rules and scheduler
@@ -321,6 +325,24 @@ GIA/
 ├── config/              # api_keys.json (created on first run, git-ignored)
 └── tools/               # Developer test scripts
 ```
+
+---
+
+## 🔗 Connecting Chrome (optional)
+
+Say **"connect Chrome"**. GIA then clicks, types and reads inside the Chrome you already
+use, by the names on the page, instead of looking for them on the screen. It uses Google's
+[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) over MCP
+(`core/mcpclient.py`, `core/chromelink.py`).
+
+You need Chrome 144 or newer and [Node.js](https://nodejs.org) 20.19 or newer. GIA installs
+the connector in `~/.gia/mcp` and opens `chrome://inspect/#remote-debugging`; **you tick
+"Allow remote debugging" there and click Allow when Chrome asks.**
+
+While that box is ticked, GIA - and any other program on this computer that Chrome lets
+connect - can see and use the pages you are signed in to. So GIA switches off page scripts and
+network data, asks on screen before buying, paying, sending, posting or deleting, and never types
+passwords, card numbers or codes. Untick the box to end it.
 
 ---
 

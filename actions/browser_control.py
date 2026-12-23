@@ -1444,7 +1444,7 @@ _ACTIONS = (
     "click", "smart_click", "type", "smart_type", "fill_form", "press",
     "scroll", "get_text", "get_url", "screenshot",
     "back", "forward", "reload",
-    "switch", "list_browsers", "close", "close_all",
+    "switch", "list_browsers", "close", "close_all", "connect_chrome",
 )
 
 
@@ -1482,6 +1482,12 @@ def browser_control(
     action  = params.get("action", "").lower().strip()
     browser = params.get("browser", "").lower().strip() or None
     result  = _unknown_action(action)
+
+    if action == "connect_chrome":
+        from core import chromelink
+        result = chromelink.connect()
+        _log(player, result)
+        return result
 
     if action == "switch":
         target = browser or params.get("target", "").lower().strip()
@@ -1573,9 +1579,31 @@ def browser_control(
         named = (params.get("description") or params.get("text") or "").strip()
         if named:
             from core import smartclick
-            result = smartclick.click_named(named, app=params.get("browser") or "")
+            result = smartclick.click_named(named, within=params.get("within") or "",
+                                            app=params.get("browser") or "")
             _log(player, result)
             return result
+
+    # ── The user's own Chrome, when they connected it ────────────────────────
+    # Typing and reading happen on the page they are looking at, instead of in
+    # a second browser that is signed in to nothing.
+    if not params.get("selector") and not _registry.has(browser):
+        from core import chromelink
+        if chromelink.applies(browser or ""):
+            result = None
+            if action in ("smart_type", "type"):
+                result = chromelink.type_into((params.get("description") or "").strip(),
+                                              str(params.get("text") or ""),
+                                              enter=str(params.get("press_enter", "")).lower() == "true")
+            elif action == "get_text":
+                result = chromelink.read_page()
+            elif action == "press":
+                result = chromelink.press(str(params.get("key") or "Enter"))
+            elif action in ("back", "forward", "reload"):
+                result = chromelink.history(action)
+            if result is not None:
+                _log(player, result)
+                return result
 
     # ── Interactive actions (click/type/read…) ───────────────────────────────
     # These require a physically controllable browser; the automation window
@@ -1672,6 +1700,10 @@ TOOL = {
         "(youtube.com, instagram.com) and get to the rest with smart_click on "
         "what the page shows, or use action='search', or ask the user. A "
         "guessed path is never acceptable. "
+        "CONNECTING CHROME: action='connect_chrome' lets you click, type and read inside "
+        "the user's own Chrome by name, exactly. Use it when they ask to connect Chrome, "
+        "or offer it once when a click on a web page failed. The user has to tick a box in "
+        "Chrome; the result says what to tell them. "
         "TO CLICK OR TYPE ON A PAGE, PREFER action='smart_click' or "
         "action='smart_type' with a 'description' of what the thing SAYS on "
         "screen - the visible label, in the page's own language. They search "
@@ -1703,7 +1735,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
+                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | screenshot | back | forward | reload | switch | list_browsers | close | close_all | connect_chrome"
             },
             "browser": {
                 "type": "STRING",
@@ -1748,6 +1780,14 @@ TOOL = {
             "path": {
                 "type": "STRING",
                 "description": "Save path for screenshot"
+            },
+            "press_enter": {
+                "type": "BOOLEAN",
+                "description": "smart_type: press Enter afterwards (to search or submit)"
+            },
+            "within": {
+                "type": "STRING",
+                "description": "smart_click: the heading or part of the page it is under, when several match"
             },
             "incognito": {
                 "type": "BOOLEAN",

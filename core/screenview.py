@@ -2625,9 +2625,20 @@ def _foreground_rect(handle: Any, pid: int, scale: float) -> tuple[int, int, int
                     return (int(round(rect.left * scale)), int(round(rect.top * scale)),
                             int(round(w * scale)), int(round(h * scale)))
         elif _OS == "mac" and pid:
-            for owner, rect in _quartz_windows():
-                if owner == pid:
-                    return rect
+            mine = [rect for owner, rect in _quartz_windows() if owner == pid]
+            # In full screen, Chrome and others keep their toolbar in a window of
+            # its own, in front: that strip (41 to 124 points tall, as wide as the
+            # screen) was taken for the window, and the page was never looked at.
+            whole = [r for r in mine if r[2] <= 5 * r[3]]
+            if whole:
+                left, top, width, height = whole[0]
+                # Its own toolbar strips belong to it: the tabs are in them.
+                above = [r[1] for r in mine if r not in whole and r[0] == left and r[2] == width
+                         and r[1] < top <= r[1] + r[3] + 100]
+                start = min(above, default=top)
+                return left, start, width, top + height - start
+            if mine:
+                return mine[0]
         elif _OS == "linux" and handle is not None:
             import pyatspi
             ext = handle.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
