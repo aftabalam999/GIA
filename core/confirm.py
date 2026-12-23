@@ -77,6 +77,17 @@ def bind(show, hide, log=None) -> None:
     _show_cb, _hide_cb, _log_cb = show, hide, log
 
 
+_report_cb: Optional[Callable[[str, str], None]] = None
+
+
+def set_reporter(fn: Callable[[str, str], None]) -> None:
+    """`fn(title, result)`: told how a confirmed step ended when its caller gave
+    no `report` of its own. Without it the user pressed CONFIRM and the
+    assistant never learned whether the thing then worked."""
+    global _report_cb
+    _report_cb = fn
+
+
 def _log(msg: str) -> None:
     if _log_cb:
         try:
@@ -171,12 +182,18 @@ def resolve(accepted: bool) -> None:
 
     def _worker():
         try:
-            result = p.run() or "Done."
+            result = p.run() or "status=unverified reason=\"it ran and returned nothing\""
             _log(f"SYS: Confirmed — {p.title}. {result}")
         except Exception as e:
             result = f"It failed: {e}"
             _log(f"ERR: {p.title} failed — {e}")
-        _call(p.report, str(result))
+        if p.report is not None:
+            _call(p.report, str(result))
+        elif _report_cb is not None:
+            try:
+                _report_cb(p.title, str(result))
+            except Exception:
+                pass
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()

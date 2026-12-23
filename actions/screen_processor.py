@@ -57,10 +57,12 @@ def _load_config() -> dict:
 
 
 def _save_config_key(key: str, value) -> None:
+    # Through the one writer: this rewrote the whole file from its own reading of
+    # it, and a reading that failed is {} - which saved the camera number and
+    # nothing else, API keys included.
     try:
-        cfg = _load_config()
-        cfg[key] = value
-        _CONFIG_PATH.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
+        from memory.config_manager import update_config
+        update_config(**{key: value})
     except Exception as e:
         print(f"[Vision] ⚠️  Could not save config key '{key}': {e}")
 

@@ -98,6 +98,10 @@ def background_tasks(parameters: dict, player=None) -> str:
                             recent=" | ".join(recent) or None, error=task.get("error") or None)
     if action == "result":
         if task["status"] != "done":
+            if task["status"] in ("failed", "cancelled", "interrupted"):
+                return outcome.failed("background_tasks",
+                                      task.get("error") or f"the task was {task['status']}",
+                                      task_id=task["id"], task_status=task["status"])
             return outcome.done("background_tasks", task_id=task["id"], status=task["status"],
                                 note="not finished yet")
         return (outcome.done("background_tasks", task_id=task["id"], report=task.get("report") or None)

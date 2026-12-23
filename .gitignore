@@ -79,6 +79,11 @@ recordings/
 !**/.env.example
 # API keys and user settings (written by memory/config_manager.py)
 config/api_keys.json
+# Copies of it (half-written, or set aside as unreadable), the dashboard's
+# private key, and what GIA noted about the user's other projects
+config/api_keys.json.*
+config/certs/
+config/project_briefs/
 
 # --- Compilation & Distribution Artifacts ---
 dist/
