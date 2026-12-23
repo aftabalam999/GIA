@@ -44,6 +44,7 @@ import time
 from typing import Optional
 
 from core import appidentity, installed_apps, outcome
+from core.handover import Handover
 from core.lazyimport import LazyModule, installed
 from memory.config_manager import get_assistant_name
 
@@ -353,34 +354,8 @@ def _diagnose(spoken: str, requested: bool) -> str:
             f"second try - it may have crashed on start or be stuck loading")
 
 
-class _Handover:
-    """One launch's result, given exactly once: to the tool's own answer when it
-    comes in time, through speech when the tool has already answered."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._ready = threading.Event()
-        self._result = None
-        self._left = False
-
-    def give(self, result: str) -> bool:
-        """True when the tool is still waiting and takes it."""
-        with self._lock:
-            if self._left:
-                return False
-            self._result = result
-            self._ready.set()
-            return True
-
-    def wait(self, seconds: float) -> Optional[str]:
-        self._ready.wait(seconds)
-        with self._lock:
-            self._left = self._result is None
-            return self._result
-
-
 def _launch_and_verify(player, spoken: str, launcher_name: str,
-                       before: set[int], hand: _Handover) -> None:
+                       before: set[int], hand: Handover) -> None:
     """The part that takes seconds. Speaks ONLY when something needs saying.
 
     Silence means it worked: the window is on the user's screen and a second
@@ -812,7 +787,7 @@ def open_app(parameters=None, response=None, player=None,
     before = appidentity.snapshot()
     _log(player, f"{get_assistant_name()}: Opening {spoken}…")
 
-    hand = _Handover()
+    hand = Handover()
     threading.Thread(
         target=_launch_and_verify,
         args=(player, spoken, launcher_name, before, hand),
