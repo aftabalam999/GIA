@@ -522,20 +522,31 @@ _ERROR_TITLE = re.compile(
     r"hmm[,.]? can.t reach this page)", re.IGNORECASE)
 
 
-def _mac_read_tab(name: str):
-    """(url, title, loading) of the front tab, or a string saying why not."""
+def _mac_windows(name: str):
+    """[(window id, tab count, url, title, loading), ...] front first, one per
+    browser window with its active tab; or a string saying why not."""
     app = _MAC_APP_NAMES.get(name)
     if not app or name not in _MAC_SCRIPTABLE:
         return "this browser cannot be asked what it shows"
     if name == "safari":
-        body = ('return (URL of current tab of front window) & linefeed & '
-                '(name of current tab of front window) & linefeed & "false"')
+        tab = "current tab"
+        fields = '(URL of t) & tab & (name of t) & tab & "false"'
     else:
-        body = ('return (URL of active tab of front window) & linefeed & '
-                '(title of active tab of front window) & linefeed & '
-                '(loading of active tab of front window)')
-    script = (f'tell application "{app}" to if (count of windows) > 0 then '
-              + body)
+        tab = "active tab"
+        fields = "(URL of t) & tab & (title of t) & tab & (loading of t)"
+    # `tab` alone is the tab character, except inside a browser's own tell block
+    # where it is the class: so it is fetched before.
+    script = f'''set tb to ASCII character 9
+tell application "{app}"
+set out to ""
+repeat with w in windows
+try
+set t to {tab} of w
+set out to out & (id of w) & tb & (count of tabs of w) & tb & {fields.replace("& tab &", "& tb &")} & linefeed
+end try
+end repeat
+return out
+end tell'''
     try:
         r = subprocess.run(["osascript", "-e", script], capture_output=True,
                            text=True, timeout=5)
@@ -547,10 +558,35 @@ def _mac_read_tab(name: str):
             return ("macOS has not allowed GIA to read the browser's tabs - allow "
                     "it once under System Settings > Privacy & Security > Automation")
         return f"the browser did not answer ({err[:120]})"
-    parts = (r.stdout or "").rstrip("\n").split("\n")
-    if len(parts) < 2 or not parts[0]:
-        return "the browser has no window open"
-    return parts[0], parts[1], (parts[2].strip().lower() == "true" if len(parts) > 2 else False)
+    out = []
+    for line in (r.stdout or "").splitlines():
+        p = line.split("\t")
+        if len(p) >= 5 and p[2]:
+            out.append((p[0], p[1], p[2], "\t".join(p[3:-1]), p[-1].strip().lower() == "true"))
+    return out or "the browser has no window open"
+
+
+def _mac_raise_window(name: str, wid: str) -> None:
+    """Bring that browser window in front of the browser's others, and see that
+    it stays: just after `open` the browser is still ordering its own windows,
+    and a window raised once could be put behind again."""
+    app = _MAC_APP_NAMES.get(name)
+    held = 0
+    try:
+        for _ in range(3):          # no more: the user may be switching windows
+            wins = _mac_windows(name)
+            if isinstance(wins, list) and wins[0][0] == wid:
+                held += 1
+                if held == 2:
+                    return
+            else:
+                held = 0
+                subprocess.run(["osascript", "-e", f'tell application "{app}" to set index of '
+                                f'(first window whose id is {int(wid)}) to 1'],
+                               capture_output=True, timeout=5)
+            time.sleep(0.25)
+    except Exception:
+        pass
 
 
 def _host(u: str) -> str:
@@ -583,12 +619,12 @@ def _unreachable(url: str) -> str:
 
 
 def _mac_tab_before(name: Optional[str]):
-    """The front tab's address before we open anything, so a redirect away from
-    the requested host can still be recognised as our page."""
+    """What every browser window showed before we open anything: the page may
+    open in any of them, and the one that changed is the one it opened in."""
     if _OS != "Darwin" or not name or name not in _MAC_SCRIPTABLE:
         return None
-    tab = _mac_read_tab(name)
-    return (tab[0], tab[1]) if isinstance(tab, tuple) else None
+    wins = _mac_windows(name)
+    return {w[0]: w[1:4] for w in wins} if isinstance(wins, list) else {}
 
 
 def _mac_verify_page(name: str, url: str, before=None) -> Optional[str]:
@@ -602,20 +638,30 @@ def _mac_verify_page(name: str, url: str, before=None) -> Optional[str]:
     if _OS != "Darwin" or not url or name not in _MAC_SCRIPTABLE:
         return None
     want = _host(url)
-    before_url, before_title = before if before else (None, None)
+    before = before or {}
+    follow = None            # the window our page opened in, once one changes
     saw_loading = False      # the tab navigated at least once since we asked
     deadline = time.monotonic() + _PAGE_TIMEOUT
     last = None
     settled = 0          # consecutive reads on the site and not loading
     while time.monotonic() < deadline:
-        tab = _mac_read_tab(name)
-        if isinstance(tab, str):
-            if "not allowed" in tab:
-                return outcome.unverified("browser_control", tab, browser=name, url=url)
-            last = tab
+        wins = _mac_windows(name)
+        if isinstance(wins, str):
+            if "not allowed" in wins:
+                return outcome.unverified("browser_control", wins, browser=name, url=url)
+            last = wins
         else:
-            last = tab
-            cur, title, loading = tab
+            # Checked in the front window only, a page that Chrome put in another
+            # of the user's windows was reported as not open.
+            if follow is None:
+                follow = next((w[0] for w in wins
+                               if w[0] not in before or w[1:4] != before[w[0]] or w[4]), None)
+            win = next((w for w in wins if w[0] == follow), wins[0])
+            wid, count, cur, title, loading = win
+            was = before.get(wid)
+            before_url, before_title = (was[1], was[2]) if was else (None, None)
+            new_tab = was is not None and count != was[0]
+            last = (cur, title, loading)
             saw_loading = saw_loading or loading
             have = _host(cur)
             on_site = bool(want) and (have == want or have.endswith("." + want)
@@ -628,7 +674,7 @@ def _mac_verify_page(name: str, url: str, before=None) -> Optional[str]:
             # A tab seen loading, or with a new title, did navigate - even if a
             # redirect brought it back to the same address.
             stale = (bool(before_url) and cur == before_url
-                     and title == before_title and not saw_loading
+                     and title == before_title and not saw_loading and not new_tab
                      and cur.rstrip("/") != _normalize_url(url).rstrip("/"))
             ours = (on_site or moved) and not stale
             if ours and not loading and _ERROR_TITLE.search(title):
@@ -643,6 +689,7 @@ def _mac_verify_page(name: str, url: str, before=None) -> Optional[str]:
                     if why:
                         return outcome.failed("browser_control", why,
                                               browser=name, url=cur)
+                _mac_raise_window(name, wid)
                 if on_site:
                     return outcome.done("browser_control", browser=name, url=cur,
                                         title=title, verified=True)

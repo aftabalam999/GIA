@@ -112,10 +112,19 @@ def unverified(action: str, reason: str, /, **facts: Any) -> str:
     The instruction on the end is not decoration. Without it, a model handed
     "status=unverified" reliably rounds it off to "Done!" — this was watched
     happening, which is why the sentence spells out what may not be said.
+
+    It used to end "say what they can check", and the assistant did exactly
+    that: it asked the user to look at the screen and report back. Checking is
+    the assistant's job; main.py attaches a screenshot to these results.
     """
     return _line(UNVERIFIED, action, {**facts, "reason": reason}) + (
-        " -- NOT confirmed. Tell the user plainly that you asked and cannot "
-        "confirm it worked, and say what they can check. Do NOT say it is done."
+        " -- NOT confirmed yet. Do NOT say it is done, and do NOT ask the user to "
+        "check: check it yourself now. If a screenshot comes with this result, "
+        "decide from it; otherwise look with screen_process or read the state back "
+        "with a tool. Then say what you found. Never repeat something that reaches "
+        "another person (a message, a call, a payment) just because it is "
+        "unconfirmed. Only if there is no way to check, say that it was asked for "
+        "and could not be confirmed."
     )
 
 
@@ -127,8 +136,9 @@ def failed(action: str, reason: str, /, **facts: Any) -> str:
     "returncode 1".
     """
     return _line(FAILED, action, {**facts, "reason": reason}) + (
-        " -- This did NOT happen. Tell the user so in their own language, with "
-        "the reason. Do not claim any part of it succeeded."
+        " -- This did NOT happen. If the reason is something you can put right "
+        "yourself, do that and try once more; otherwise tell the user so in their "
+        "own language, with the reason. Do not claim any part of it succeeded."
     )
 
 
@@ -161,6 +171,13 @@ def started(action: str, /, **facts: Any) -> str:
         "own language, that it is being done. Do not say it is complete, and "
         "do not call this tool again to check."
     )
+
+
+def nothing_returned(action: str) -> str:
+    """For a tool that came back with no answer at all. This used to be turned
+    into "Done.", which the model passed on as a fact: asked for dark mode with
+    an empty result, it said "Dark mode is on"."""
+    return unverified(action, "the tool ran and returned nothing, which proves nothing")
 
 
 def ask(action: str, question: str, /, **facts: Any) -> str:

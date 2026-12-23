@@ -10,6 +10,7 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
+from core import outcome
 from core.undo import push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -241,6 +242,23 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
         return f"Error listing files: {e}"
 
 
+def _written(action: str, target: Path, content: str, append: bool = False,
+             **facts) -> str:
+    """What is on the disk now, read back rather than assumed."""
+    try:
+        now = target.read_text(encoding="utf-8")
+    except Exception as e:
+        return outcome.failed("file_controller", f"it could not be read back: {e}",
+                              wanted=action, path=target)
+    # Text mode turns line endings into the system's own; compare without them.
+    want, have = content.replace("\r\n", "\n"), now.replace("\r\n", "\n")
+    if not (have.endswith(want) if append else have == want):
+        return outcome.failed("file_controller", "the file does not hold what was written",
+                              wanted=action, path=target)
+    return outcome.done("file_controller", wanted=action, path=target,
+                        size=target.stat().st_size, verified=True, **facts)
+
+
 def create_file(path: str, name: str = "", content: str = "") -> str:
     try:
         base   = _resolve_path(path)
@@ -248,17 +266,15 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
         if not _is_safe_path(target):
             return f"Access denied: {target}"
         target.parent.mkdir(parents=True, exist_ok=True)
-        existed = target.exists()
-        previous = None
-        if existed:
-            try:
-                previous = target.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
-                previous = None
+        if target.exists():
+            # "Create" is not "replace": it used to overwrite the file that was
+            # there and answer "File created".
+            return outcome.ask("file_controller",
+                               f"{target.name} already exists - replace it, add to it, "
+                               f"or use another name?", path=target)
         target.write_text(content, encoding="utf-8")
-        push_undo(f"created {target.name}",
-                  _undo_write(target, previous) if existed else _undo_create(target))
-        return f"File created: {target.name}"
+        push_undo(f"created {target.name}", _undo_create(target))
+        return _written("create_file", target, content)
     except Exception as e:
         return f"Could not create file: {e}"
 
@@ -465,7 +481,8 @@ def write_file(path: str, name: str = "", content: str = "",
         action = "Appended to" if append else "Written to"
         if undoable:
             push_undo(f"wrote to {target.name}", _undo_write(target, previous))
-            return f"{action}: {target.name}"
+            return _written("append" if append else "write", target, content, append,
+                            replaced=(previous is not None and not append) or None)
         return (f"{action}: {target.name}. "
                 f"(Too large to keep a copy of the old contents, so this one "
                 f"cannot be undone.)")
@@ -711,7 +728,7 @@ def file_controller(
             return write_file(
                 path, name=name,
                 content=params.get("content", ""),
-                append=params.get("append", False)
+                append=str(params.get("append", False)).lower() in ("true", "1", "yes")
             )
 
         elif action == "find":
@@ -770,6 +787,10 @@ TOOL = {
             "content": {
                 "type": "STRING",
                 "description": "Content for create_file/write"
+            },
+            "append": {
+                "type": "BOOLEAN",
+                "description": "write: true adds to the end of the file and keeps what is there; false (default) REPLACES the whole file"
             },
             "name": {
                 "type": "STRING",

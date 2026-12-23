@@ -57,6 +57,7 @@ _SYSTEM = platform.system()          # "Windows" | "Darwin" | "Linux"
 # of a second, a game launcher can take ten, and a limit that suits the first
 # reports the second as broken.
 _LAUNCH_TIMEOUT = 12.0
+_ANSWER_WAIT    = 7.0    # how long the tool's own answer waits for the check
 _RETRY_TIMEOUT  = 15.0   # the second, longer wait after relaunching
 
 # Nothing here is a keyword list. The Start-Menu / Spotlight fallback types the
@@ -352,8 +353,34 @@ def _diagnose(spoken: str, requested: bool) -> str:
             f"second try - it may have crashed on start or be stuck loading")
 
 
+class _Handover:
+    """One launch's result, given exactly once: to the tool's own answer when it
+    comes in time, through speech when the tool has already answered."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._ready = threading.Event()
+        self._result = None
+        self._left = False
+
+    def give(self, result: str) -> bool:
+        """True when the tool is still waiting and takes it."""
+        with self._lock:
+            if self._left:
+                return False
+            self._result = result
+            self._ready.set()
+            return True
+
+    def wait(self, seconds: float) -> Optional[str]:
+        self._ready.wait(seconds)
+        with self._lock:
+            self._left = self._result is None
+            return self._result
+
+
 def _launch_and_verify(player, spoken: str, launcher_name: str,
-                       before: set[int]) -> None:
+                       before: set[int], hand: _Handover) -> None:
     """The part that takes seconds. Speaks ONLY when something needs saying.
 
     Silence means it worked: the window is on the user's screen and a second
@@ -394,6 +421,8 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
 
         if shown is not None:
             _log(player, f"{get_assistant_name()}: {shown} is open.")
+            if hand.give(outcome.done("open_app", app=spoken, opened=shown, verified=True)):
+                return
             # The user heard "opening"; now confirm it, so the task ends with
             # a "done" rather than silence.
             _say(player, "Tell the user, in one short sentence in their own "
@@ -402,10 +431,14 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
 
         trouble = _diagnose(spoken, requested) + ". It is NOT open"
         _log(player, f"{get_assistant_name()}: {trouble}")
+        if hand.give(outcome.failed("open_app", trouble, app=spoken)):
+            return
         _say(player, "Tell the user, in one short sentence in their own "
                      f"language: {trouble}")
     except Exception as exc:
         print(f"[open_app] {type(exc).__name__}: {exc}")
+        if hand.give(outcome.failed("open_app", f"{exc}", app=spoken)):
+            return
         _say(player, "Tell the user, in one short sentence in their own "
                      f"language: opening {spoken} failed - {exc}")
 
@@ -779,11 +812,18 @@ def open_app(parameters=None, response=None, player=None,
     before = appidentity.snapshot()
     _log(player, f"{get_assistant_name()}: Opening {spoken}…")
 
+    hand = _Handover()
     threading.Thread(
         target=_launch_and_verify,
-        args=(player, spoken, launcher_name, before),
+        args=(player, spoken, launcher_name, before, hand),
         daemon=True, name=f"open-app-{spoken[:20]}",
     ).start()
+    # Most programs are up within a few seconds. Waiting for that means the next
+    # step ("...and then type hello") starts with the program really there, and
+    # the answer is a fact. A slow one is still reported when it is known.
+    result = hand.wait(_ANSWER_WAIT)
+    if result is not None:
+        return _then_screen_agent(result) if result.startswith("status=done") else result
 
     # Facts, not a sentence. Handing the model a finished English sentence is
     # an invitation to repeat it verbatim — whatsapp_call.py has the receipt:
@@ -861,10 +901,9 @@ TOOL = {
         "said it. To open a FILE or FOLDER in a program (a project in VS Code, a "
         "document in Word), give it in 'path' - never click through Open "
         "dialogs for that. "
-        "This tool answers immediately and confirms the launch in the "
-        "background: on status=started say only that it is opening, never that "
-        "it is open. If it does not appear, you will be told separately - "
-        "relay that plainly rather than claiming success. Never say you opened "
+        "It waits for the program and checks it: status=done means it is open. "
+        "status=started means it is slow and still being checked - say only that "
+        "it is opening; you will be told separately how it ended. Never say you opened "
         "something without calling this tool. "
         "To CLOSE an application use computer_control with action='close_app', "
         "not this tool. "

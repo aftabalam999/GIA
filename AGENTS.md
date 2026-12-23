@@ -70,6 +70,23 @@ A new plugin is **enabled automatically** the moment its file exists — nothing
 needs to be registered or switched on. Never edit `config/api_keys.json` to
 "enable" one; that file holds the user's API keys and settings.
 
+## Never report what was not checked
+
+A tool's answer is what the assistant tells the user, so it must be true.
+
+- Answer with `core.outcome`: `done` only after the effect was **observed** (the
+  file read back, the value read again, the window in front); `unverified` when
+  it was asked for and cannot be read back; `failed` with the reason; `ask` when
+  going on would be a guess. A call that did not raise proves nothing.
+- Return nothing and the assistant is told "not confirmed", never "Done.".
+- Tools whose effect is on the screen are in `_LOOK_TOOLS` in `main.py`: when one
+  answers `unverified`, the app attaches a screenshot and the model decides from it.
+- Never invent a value the user did not give (a name, an address, a date).
+- Press keys through `core.keys`, not `pyautogui`: it raises on a key this system
+  does not have, where `pyautogui` silently does nothing.
+- Requests of several steps go through `core/taskplan.py`, which refuses to finish
+  while a step is unchecked.
+
 ## Asking a model for something
 
 Always go through `core.gemini` — it has deadlines, a fallback ladder and the

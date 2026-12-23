@@ -62,7 +62,7 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_gia,
 # system_status).
-from core import inputlock, outcome
+from core import inputlock, outcome, taskplan
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -83,6 +83,7 @@ from core                      import confirm as confirm_gate
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
+from core.taskplan             import TaskLedger
 from core.viseme               import VisemeStream
 from core.wake_word            import (
     WakeWordDetector, is_ready as wake_is_ready, install_and_download as wake_install,
@@ -551,6 +552,44 @@ TOOL_DECLARATIONS = [
     },
 ]
 
+TOOL_DECLARATIONS.append(taskplan.DECLARATION)
+
+# Tools whose effect is on the screen. When one of them cannot confirm what it
+# did, the application takes the screenshot itself and hands it over with the
+# result, so the model answers from what is there and never from "it should have
+# worked". `_LOOK_IF_SAID` answer in plain words ("Pressed: enter"), which says
+# what was sent and nothing about what happened.
+_LOOK_TOOLS = {"open_app", "browser_control", "computer_control", "computer_settings",
+               "window_control", "desktop_control", "send_message", "youtube_video",
+               "video_player", "game_updater"}
+_LOOK_IF_SAID = {"computer_control", "youtube_video", "desktop_control"}
+# They act on whatever window is in front, so they must not run in the same breath
+# as a step that did not bring the right one there: "open Notes" failing and
+# "type this" going ahead types it into somebody's chat.
+_NEEDS_THE_WINDOW = {"computer_control", "computer_settings", "send_message"}
+_OPENS_A_WINDOW = {"open_app", "browser_control", "window_control", "computer_control"}
+# computer_control actions that only read or wait: nothing to look at.
+_NO_LOOK_ACTIONS = {"wait", "copy", "screen_find", "user_data", "random_data",
+                    "screenshot", "move"}
+# Tools that change nothing: the last picture of the screen is still true after them.
+_READ_ONLY_TOOLS = {"recall_memory", "system_status", "screen_process", "web_search",
+                    "weather_report", "flight_finder", "close_camera"}
+_LOOK_SETTLE_S = 1.0        # let the window draw before the picture is taken
+_VISION_STUCK_S = 20.0      # a look still "in flight" after this has failed
+
+
+def _error_text(e: BaseException) -> str:
+    """The real errors inside a TaskGroup's wrapper, joined.
+
+    str() of the group is "unhandled errors in a TaskGroup (1 sub-exception)".
+    It hid every actual cause, and its own word "unhandled" matched the test for
+    a rejected resumption HANDLE - so any dropped connection in a resumed
+    session threw the whole conversation away."""
+    if isinstance(e, BaseExceptionGroup):
+        return " | ".join(_error_text(x) for x in e.exceptions)
+    return f"{type(e).__name__}: {e}"
+
+
 class _ReconnectSignal(Exception):
     """Raised inside the session TaskGroup to force a clean, voluntary reconnect
     (e.g. the user picked a new voice — the voice is fixed at connect time, so
@@ -595,7 +634,7 @@ class GiaLive:
         # reconnect: a dropped connection is not news about Wayland.
         self._platform_notes_shown = False
         self.ui             = ui
-        self._asst_name     = "JARVI    S"   # updated each session from config
+        self._asst_name     = "GIA"
         self.session              = None
         self.audio_in_queue       = None
         self.out_queue            = None
@@ -608,6 +647,9 @@ class GiaLive:
         self._vision_close_pending = False   # True after vision injected; next turn_complete closes camera
         self._vision_last_time     = 0.0     # monotonic time of last screen_process call (cooldown guard)
         self._vision_busy          = False   # True while a vision capture/inject cycle is in flight
+        self._acted_since_look     = True    # a tool has run since the last look: the picture is out of date
+        self._ledger               = TaskLedger()    # the plan behind this request and its evidence
+        self._tools_running        = 0       # a tool is working: the stall clock waits for it
         self._interrupted          = False   # True while draining audio after user interrupt
         # Which engine is holding the conversation, and what it can do.
         # None means Gemini Live — the default and, unless somebody has gone to
@@ -1130,6 +1172,11 @@ class GiaLive:
         while True:
             await asyncio.sleep(2)
             deadline = self._rx_deadline
+            if deadline is not None and self._tools_running:
+                # The receive loop is inside a tool, so nothing CAN arrive. This
+                # used to rebuild the session under a slow tool and lose its result.
+                self._rx_deadline = time.monotonic() + _STALL_LIMIT
+                continue
             if deadline is None or time.monotonic() < deadline:
                 continue
             self._clear_stall()
@@ -1604,19 +1651,40 @@ class GiaLive:
             category = args.get("category", "notes")
             key      = args.get("key", "")
             value    = args.get("value", "")
+            saved = "ok"
             if key and value:
-                update_memory({category: {key: {"value": value}}})
-                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                try:
+                    update_memory({category: {key: {"value": value}}})
+                    print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                except Exception as e:      # outside the try below: a full disk ended the session
+                    saved = f"NOT saved: {e}"
+                    print(f"[Memory] ⚠️  save_memory failed: {e}")
+            else:
+                saved = "NOT saved: a key and a value are both needed"
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
                 id=fc.id, name=name,
-                response={"result": "ok", "silent": True}
+                response={"result": saved, "silent": True}
             )
 
-        loop   = asyncio.get_event_loop()
-        result = "Done."
+        if name == "task_plan":
+            if str(args.get("action", "")).lower().strip() == "finish":
+                result = self._ledger.finish(args.get("results"))
+                shown = self._ledger.render() if self._ledger.active else self._ledger.steps_shown
+            else:
+                result = self._ledger.start(args.get("goal", ""), args.get("steps"))
+                shown = self._ledger.render()
+            if shown:
+                self.ui.show_content("PLAN", shown)
+            print(f"[GIA] 📋 task_plan → {result[:160]}")
+            return types.FunctionResponse(id=fc.id, name=name,
+                                          response={"result": result})
 
+        loop   = asyncio.get_event_loop()
+        result = ""
+
+        self._tools_running += 1
         try:
             if name == "recall_memory":
                 # Local file search: no network, no second model. Kept out of
@@ -1638,10 +1706,19 @@ class GiaLive:
                 import time as _t_mod
                 _now = _t_mod.monotonic()
                 _cooldown = 4.0  # seconds — covers echo window after speaking ends
-                if self._vision_busy or (_now - self._vision_last_time) < _cooldown:
-                    _wait = max(0, _cooldown - (_now - self._vision_last_time))
-                    print(f"[Vision] ⏳ Cooldown active ({_wait:.1f}s remaining) — ignoring duplicate call")
-                    result = "Vision is still processing the previous request. I will not call this again."
+                _age = _now - self._vision_last_time
+                if self._vision_busy and _age > _VISION_STUCK_S:
+                    # A look that never finished (a failed capture, an interrupted
+                    # answer) must not end the assistant's sight for the session.
+                    self._vision_busy = False
+                # The cooldown is for a DUPLICATE of the same look. Once a tool
+                # has acted, the last picture is out of date and looking again is
+                # how the result gets checked, so it is never refused.
+                if self._vision_busy or (_age < _cooldown and not self._acted_since_look):
+                    print(f"[Vision] ⏳ Duplicate look ({_age:.1f}s after the last) — not repeated")
+                    result = ("You already have a picture from a moment ago and nothing has been "
+                              "done since: answer from that one. If you need a newer one, call "
+                              "this again in a few seconds. Do not guess.")
                 else:
                     self._vision_busy      = True
                     self._vision_last_time = _now
@@ -1658,6 +1735,9 @@ class GiaLive:
                         print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
                         _stall = "screen"
                     self._pending_vision = (img_b, mime_t, user_text, angle)
+                    if angle != "camera":
+                        self._acted_since_look = False
+                        self._ledger.looked()
                     # The image is attached to this same exchange, so there is
                     # nothing to stall for and nothing to announce. Asking for an
                     # acknowledgement here is what produced two spoken answers —
@@ -1745,7 +1825,7 @@ class GiaLive:
                 _ctx = {"player": self.ui, "speak": self.speak,
                         "response": None, "session_memory": None}
                 r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
-                result = r or "Done."
+                result = r or outcome.nothing_returned(name)
                 # web_search: mirror results to the on-screen content panel
                 if (name == "web_search" and r
                         and not r.startswith("No results")
@@ -1764,14 +1844,27 @@ class GiaLive:
                         None,
                         lambda: self._plugin_registry.run(name, args, player=self.ui, session_memory=None)
                     )
-                    result = r or "Done."
+                    result = r or outcome.nothing_returned(name)
                 else:
-                    result = f"Unknown tool: {name}"
+                    result = outcome.failed(name, "there is no tool with this name")
 
         except Exception as e:
-            result = f"Tool '{name}' failed: {e}"
+            # The result carries the failure. It used to be announced a second
+            # time as well, through a made-up user turn, before the model had
+            # even read this one.
+            result = outcome.failed(name, f"{type(e).__name__}: {e}")
             traceback.print_exc()
-            self.speak_error(name, e)
+            if name == "screen_process":
+                self._vision_busy       = False
+                self._vision_cam_active = False
+                self._pending_vision    = None
+                result += " You have NOT seen anything: say you could not look, and why."
+        finally:
+            self._tools_running -= 1
+
+        if name not in _READ_ONLY_TOOLS:
+            self._acted_since_look = True
+            self._ledger.record(name, str(result))
 
         if not self.ui.muted:
             self.ui.set_state("LISTENING")
@@ -2034,6 +2127,52 @@ class GiaLive:
             print(f"[GIA] ❌ Mic: {e}")
             raise
 
+    async def _attach_evidence(self, done: list) -> None:
+        """Look at the screen for the model when a tool could not confirm itself.
+
+        `done` is [(call, response), ...] of one batch. A rule asking the model
+        to look was followed most of the time; the times it was not are the ones
+        the user hears as "it should be open now, can you check?". Here the
+        picture arrives with the result, before a word has been generated."""
+        if self._pending_vision or not done:
+            return              # it is already looking
+        if self._engine_caps is not None and not self._engine_caps.get("vision"):
+            return
+        need = []
+        for fc, fr in done:
+            args = dict(fc.args or {})
+            if fc.name not in _LOOK_TOOLS \
+                    or str(args.get("action", "")).lower() in _NO_LOOK_ACTIONS:
+                continue
+            status = taskplan.status_of(str((fr.response or {}).get("result", "")))
+            if status == "unverified" or (status == "said" and fc.name in _LOOK_IF_SAID):
+                need.append((fc, fr, args))
+        if not need:
+            return
+        try:
+            await asyncio.sleep(_LOOK_SETTLE_S)
+            img, mime = await asyncio.get_event_loop().run_in_executor(None, _capture_screen)
+        except Exception as e:
+            print(f"[Vision] ⚠️  Could not look at the result: {e}")
+            return              # the result still says it is not confirmed
+        what = "; ".join(f"{fc.name} {args}"[:200] for fc, _fr, args in need)
+        for _fc, fr, _args in need:
+            fr.response["result"] = (str(fr.response.get("result", ""))
+                                     + " [SCREENSHOT ATTACHED: the screen just after this step "
+                                       "comes with this result. Say nothing until you have "
+                                       "judged from it whether the step worked.]")
+        self._pending_vision = (img, mime, (
+            f"This is the screen right after: {what}. Decide only from the picture whether it "
+            f"really happened. If it did, go on with whatever the user asked for that is still "
+            f"to do; if nothing is, give the final answer now - add no step they did not ask "
+            f"for. If it did not, fix the cause and try once more, or say plainly that it "
+            f"did not work and what the screen shows. If the picture cannot show it, say it "
+            f"could not be confirmed. Do not ask the user to look."), "screen")
+        self._vision_last_time = time.monotonic()
+        self._acted_since_look = False
+        self._ledger.looked()
+        print(f"[Vision] 👁  Checking the result of: {what[:120]}")
+
     async def _flush_pending_vision(self) -> bool:
         """Send a captured frame immediately after its tool response.
 
@@ -2150,6 +2289,12 @@ class GiaLive:
                             # flag and skip all further processing for that turn.
                             if self._interrupted:
                                 self._interrupted = False
+                                if self._vision_close_pending:
+                                    # Interrupted while answering from the camera:
+                                    # without this it stayed on and sight stayed busy.
+                                    self._vision_close_pending = False
+                                    self._vision_busy = False
+                                    self.ui.stop_camera_stream()
                                 in_buf  = []
                                 out_buf = []
                                 self._visemes.reset()
@@ -2198,10 +2343,26 @@ class GiaLive:
 
                     if response.tool_call:
                         fn_responses = []
-                        for fc in response.tool_call.function_calls:
+                        calls = list(response.tool_call.function_calls)
+                        not_there = ""      # a step of this batch that is not confirmed
+                        for fc in calls:
                             print(f"[GIA] 📞 {fc.name}")
+                            if not_there and fc.name in _NEEDS_THE_WINDOW:
+                                held = outcome.failed(
+                                    fc.name, f"held back: {not_there} before it is not confirmed, "
+                                    f"so this would have gone to the wrong window. See to that "
+                                    f"first, then call this again")
+                                self._ledger.record(fc.name, held)
+                                fn_responses.append(types.FunctionResponse(
+                                    id=fc.id, name=fc.name, response={"result": held}))
+                                continue
                             fr = await self._execute_tool(fc)
                             fn_responses.append(fr)
+                            if fc.name in _OPENS_A_WINDOW and taskplan.status_of(
+                                    str((fr.response or {}).get("result", ""))) in (
+                                    "failed", "unverified", "started", "ask"):
+                                not_there = fc.name
+                        await self._attach_evidence(list(zip(calls, fn_responses)))
                         await self.session.send_tool_response(
                             function_responses=fn_responses
                         )
@@ -2828,6 +2989,10 @@ class GiaLive:
         # The confirmation gate is useless without a way to ask, and a memory
         # trim is invisible without a way to say so. Both are bound once here
         # rather than passed down through every action signature.
+        confirm_gate.set_reporter(lambda title, result: self.plugin_say(
+            f"The user pressed CONFIRM for '{title}' and it has run. Its result: "
+            f"{result[:300]}. Tell them in one short sentence, in their own language, what "
+            f"that result shows. If it is not confirmed, say so; do not call it done."))
         confirm_gate.bind(
             show = self.ui.show_confirm,
             hide = self.ui.hide_confirm,
@@ -2870,6 +3035,7 @@ class GiaLive:
                 print(f"[GIA] Live model: {live_model}")
 
                 _resumed_with = self._resume_handle is not None
+                _opened_at = None       # set once the session is really open
 
                 # Decided BEFORE the config is built, because the tool
                 # declarations depend on what the engine can serve. On a default
@@ -2931,6 +3097,7 @@ class GiaLive:
                     self._interrupted          = False
 
                     print("[GIA] Connected.")
+                    _opened_at = time.monotonic()
                     if _resumed_with:
                         # Say it plainly: the difference between "it reconnected"
                         # and "it reconnected and still knows what we were doing"
@@ -3051,11 +3218,16 @@ class GiaLive:
                 # assistant would never come back at all: the feature meant to
                 # survive a reconnect would be the thing preventing one. Drop it
                 # once and let the next attempt start clean.
-                if _resumed_with and (
-                    "resum" in str(e).lower()
-                    or "handle" in str(e).lower()
-                    or "INVALID_ARGUMENT" in str(e)
-                    or "NOT_FOUND" in str(e)
+                err_str = _error_text(e)
+                # Settings and handles are judged by the server when it connects.
+                # Once a session has been running, an error is about the
+                # connection, and giving up the conversation for it is wrong.
+                _refused = _opened_at is None or time.monotonic() - _opened_at < 10.0
+                if _resumed_with and _refused and (
+                    "resum" in err_str.lower()
+                    or "handle" in err_str.lower()
+                    or "INVALID_ARGUMENT" in err_str
+                    or "NOT_FOUND" in err_str
                 ):
                     print("[GIA] 🔗 Resumption handle rejected — starting a fresh session")
                     self.ui.write_log("SYS: Could not restore the conversation — starting fresh.")
@@ -3063,8 +3235,7 @@ class GiaLive:
                     self._conn_backoff = 0
                     continue
 
-                err_str = str(e)
-                print(f"[GIA] Error ({type(e).__name__}): {e}")
+                print(f"[GIA] Error ({type(e).__name__}): {err_str}")
                 traceback.print_exc()
 
                 # Out of quota, or this model is not available to this key —
@@ -3088,7 +3259,7 @@ class GiaLive:
                 # (preview API drift) — drop them first, because they are the
                 # newest fields and the cheapest to lose. Proactive audio is
                 # tried again on the next pass if the error persists.
-                if self._tuned_live and (
+                if self._tuned_live and _refused and (
                     "INVALID_ARGUMENT" in err_str
                     or "Unknown name" in err_str
                     or "unexpected keyword" in err_str
@@ -3102,7 +3273,7 @@ class GiaLive:
 
                 # Proactive audio rejected by the server (preview API drift) —
                 # drop it and reconnect with the plain config.
-                if self._enhanced_live and (
+                if self._enhanced_live and _refused and (
                     "INVALID_ARGUMENT" in err_str
                     or "proactiv" in err_str.lower()
                     or "Unknown name" in err_str
@@ -3115,7 +3286,9 @@ class GiaLive:
                     continue
 
                 # Invalid API key — stop hammering the API, prompt re-configuration
-                if "API key not valid" in err_str or "1007" in err_str:
+                # Not on 1007 alone: that code also means a field was refused, and it
+                # asked people with a perfectly good key to enter it again.
+                if "API key not valid" in err_str or "API_KEY_INVALID" in err_str:
                     self.ui.write_log("ERR: API key invalid — please re-enter your key.")
                     self.ui.set_state("SLEEPING")
                     self.ui.prompt_reconfig()

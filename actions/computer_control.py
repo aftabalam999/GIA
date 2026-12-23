@@ -30,6 +30,7 @@ def _configure_pyautogui(module) -> None:
 
 
 pyautogui = LazyModule("pyautogui", _configure_pyautogui)
+from core import keys as _keys      # refuses a key this system does not have
 pyperclip = LazyModule("pyperclip")
 
 def _base_dir() -> Path:
@@ -174,21 +175,25 @@ def _user_profile() -> dict:
 def _type(text: str, interval: float = 0.03) -> str:
     _require_pyautogui()
     time.sleep(0.3)
+    if not _keys.typeable(text):
+        # Hindi, accents and emoji have no key: typed, they vanished one by one
+        # and this still answered "Typed: ...".
+        return _clipboard_paste(text)
     pyautogui.typewrite(text, interval=interval)
     return f"Typed: {text[:60]}{'…' if len(text) > 60 else ''}"
 
 
-def _smart_type(text: str, clear_first: bool = True) -> str:
+def _smart_type(text: str, clear_first: bool = False) -> str:
     _require_pyautogui()
     if clear_first:
         _clear_field()
         time.sleep(0.1)
 
-    if len(text) > 20 and _require_pyperclip():
+    if (len(text) > 20 or not _keys.typeable(text)) and _require_pyperclip():
         pyperclip.copy(text)
         time.sleep(0.1)
         paste_key = "command" if _get_os() == "mac" else "ctrl"
-        pyautogui.hotkey(paste_key, "v")
+        _keys.hotkey(paste_key, "v")
         return f"Smart-typed (clipboard): {text[:60]}{'…' if len(text) > 60 else ''}"
 
     pyautogui.typewrite(text, interval=0.04)
@@ -206,13 +211,13 @@ def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
 
 def _hotkey(*keys) -> str:
     _require_pyautogui()
-    pyautogui.hotkey(*keys)
+    _keys.hotkey(*keys)
     return f"Hotkey: {'+'.join(keys)}"
 
 
 def _press(key: str) -> str:
     _require_pyautogui()
-    pyautogui.press(key)
+    _keys.press(key)
     return f"Pressed: {key}"
 
 
@@ -242,10 +247,12 @@ def _drag(x1: int, y1: int, x2: int, y2: int, duration: float = 0.5) -> str:
 
 
 def _clipboard_get() -> str:
+    """Copy the selection, then read the clipboard. It only ever read it, so
+    "copy this" answered with whatever had been copied before."""
+    _hotkey("cmd" if _get_os() == "mac" else "ctrl", "c")
+    time.sleep(0.25)
     if _require_pyperclip():
         return pyperclip.paste()
-    _hotkey("ctrl", "c")
-    time.sleep(0.2)
     return "(copied — pyperclip unavailable for read)"
 
 
@@ -255,7 +262,7 @@ def _clipboard_paste(text: str) -> str:
         time.sleep(0.1)
         _require_pyautogui()
         paste_key = "command" if _get_os() == "mac" else "ctrl"
-        pyautogui.hotkey(paste_key, "v")
+        _keys.hotkey(paste_key, "v")
         return f"Pasted: {text[:60]}{'…' if len(text) > 60 else ''}"
     return "pyperclip not available"
 
@@ -271,9 +278,9 @@ def _screenshot(save_path: str | None = None) -> str:
 def _clear_field() -> str:
     _require_pyautogui()
     select_key = "command" if _get_os() == "mac" else "ctrl"
-    pyautogui.hotkey(select_key, "a")
+    _keys.hotkey(select_key, "a")
     time.sleep(0.1)
-    pyautogui.press("delete")
+    _keys.press("delete")
     return "Field cleared"
 
 def _focus_window(title: str) -> str:
@@ -297,12 +304,19 @@ def _focus_window(title: str) -> str:
             f'set frontmost of (first process whose name contains "{title}") to true'
         )
         try:
-            subprocess.run(
+            r = subprocess.run(
                 ["osascript", "-e", script],
-                capture_output=True, timeout=5,
+                capture_output=True, text=True, timeout=5,
             )
             time.sleep(0.3)
-            return f"Focused window: {title}"
+            front, pid = appidentity.mac_frontmost()
+            if pid and any(m.pid == pid for m in appidentity.running(title, include_self=True)):
+                return outcome.done("computer_control", wanted="focus_window",
+                                    front=front, verified=True)
+            return outcome.failed(
+                "computer_control", (r.stderr or "").strip()[:160]
+                or f"{title} did not come to the front; {front or 'another app'} is there",
+                wanted="focus_window", app=title)
         except Exception as e:
             return f"focus_window (macOS) failed: {e}"
 
@@ -337,8 +351,8 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
     THE BUG THIS REPLACES
         `computer_settings.close_app` was two lines:
 
-            if _OS == "Darwin": pyautogui.hotkey("command", "q")
-            else:               pyautogui.hotkey("alt", "f4")
+            if _OS == "Darwin": _keys.hotkey("command", "q")
+            else:               _keys.hotkey("alt", "f4")
 
         No target. It sent Alt+F4 to whatever window had focus, and while
         somebody is talking to the assistant the window with focus is very
@@ -481,7 +495,7 @@ def computer_control(
       description   : natural-language element description for screen_find/click
       type          : data type for random_data
       field         : memory field name for user_data
-      clear_first   : bool, clear field before typing (default: true)
+      clear_first   : bool, clear field before typing (default: false)
       path          : save path for screenshot (must be inside home dir)
 
     Actions:
@@ -528,7 +542,7 @@ def computer_control(
         if action == "smart_type":
             return _smart_type(
                 params.get("text", ""),
-                clear_first=params.get("clear_first", True),
+                clear_first=str(params.get("clear_first", False)).lower() in ("true", "1", "yes"),
             )
 
         # A click on something NAMED goes through core/smartclick.py: found in
@@ -624,10 +638,13 @@ def computer_control(
         if action == "user_data":
             field   = params.get("field", "name")
             profile = _user_profile()
-            value   = profile.get(field, "")
+            value   = str(profile.get(field, "") or "").strip()
             if not value:
-                value = _random_data(field)
-                print(f"[ComputerControl] ⚠️ No '{field}' in memory, using random: {value}")
+                # This used to answer with a made-up name, e-mail or phone
+                # number, which was then typed into forms as the user's own.
+                return outcome.ask("computer_control",
+                                   f"your {field} is not in memory - what is it?",
+                                   wanted="user_data", field=field)
             return value
 
         return f"Unknown action: '{action}'"
@@ -763,7 +780,7 @@ TOOL = {
             },
             "clear_first": {
                 "type": "BOOLEAN",
-                "description": "Clear field before typing (default: true)"
+                "description": "true empties the field first with select-all and delete. Only for a one-line field such as a search box: in a document it deletes everything. Default false."
             },
             "path": {
                 "type": "STRING",
