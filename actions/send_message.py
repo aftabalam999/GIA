@@ -137,6 +137,8 @@ class _AppUI:
         ok, why = screenact.available()
         if not ok:
             return False, f"this computer does not let GIA type into other apps: {why}"
+        if self.in_front():
+            return True, ""             # already there: leave it exactly as it is
         if not _open_app(self.name):
             return False, f"{self.name} could not be opened - it may not be installed"
         for _ in range(20):
@@ -237,11 +239,63 @@ class _WebUI(_AppUI):
         return True, ""
 
 
+_CHAT_APPS = ("Slack", "WhatsApp", "Telegram", "Signal", "Discord", "Microsoft Teams",
+              "Messages")
+
+
+def _open_chat_app() -> tuple[str, bool, list[str]]:
+    """(the chat app to use, is the user looking at it, the choices if unclear).
+
+    The one used last, whichever desktop it is on; the assistant's own window is
+    passed over, since speaking to it puts it in front. Opening a different app
+    than the one in use is what this exists to prevent."""
+    from core import appidentity, screenview
+    pids: dict[int, str] = {}
+    for name in _CHAT_APPS:
+        try:
+            for m in appidentity.running(name):
+                # By name only: a browser tab about Slack is not Slack.
+                if m.score >= appidentity._PREFIX:
+                    pids.setdefault(m.pid, name)
+        except Exception as e:
+            print(f"[SendMessage] looking for {name}: {e}")
+    if not pids:
+        return "", False, []
+    order = [pid for _n, pid in appidentity.mac_used_order()
+             if pid and not screenview.is_own_pid(pid)]
+    listed = bool(order)            # a Mac lists every open app; elsewhere only windows
+    if not listed:
+        try:
+            order = [pid for pid, _o, _t in screenview.front_windows(40)]
+        except Exception as e:
+            print(f"[SendMessage] window order unknown: {e}")
+    for i, pid in enumerate(order):
+        if pid in pids:
+            return pids[pid], i == 0, []
+    if listed:
+        return "", False, []        # only its background helpers are running
+    names = [n for n in _CHAT_APPS if n in pids.values()]
+    return (names[0], False, []) if len(names) == 1 else ("", False, names)
+
+
+def _repeated_to(app: str, message: str):
+    """For chatsend.deliver: has this message just gone to that conversation?"""
+    def check(title: str) -> bool:
+        _sending_to[:] = [title]
+        if _again[0]:
+            return False
+        with _recent_lock:
+            last = _recent.get((app.lower(), title.casefold(), message))
+        return bool(last) and time.monotonic() - last < _REPEAT_WINDOW_S
+    return check
+
+
 def _desktop_send(app_name: str, receiver: str, message: str) -> str:
     """Every desktop chat app. It used to be keystrokes with sleeps between
     them, Enter included, without looking once; see core/chatsend.py."""
-    find = {"slack": "k", "discord": "k"}.get(app_name.lower(), "f")
-    return chatsend.deliver(_AppUI(app_name, find), receiver, message)
+    find = {"slack": "k", "discord": "k", "microsoft teams": "e"}.get(app_name.lower(), "f")
+    return chatsend.deliver(_AppUI(app_name, find), receiver, message,
+                            _repeated_to(app_name, message), looking=_looking_at[0] == app_name)
 
 def _send_whatsapp(receiver: str, message: str) -> str:
     """WhatsApp goes through the verified driver when there is one.
@@ -313,7 +367,7 @@ def _send_instagram(receiver: str, message: str) -> str:
         pyautogui.press("enter")
         time.sleep(2.0)
     return chatsend.deliver(_WebUI("Instagram", "https://www.instagram.com/direct/new/",
-                                   steps, receiver), receiver, message)
+                                   steps, receiver), receiver, message, _repeated_to("Instagram", message))
 
 
 def _send_messenger(receiver: str, message: str) -> str:
@@ -328,7 +382,7 @@ def _send_messenger(receiver: str, message: str) -> str:
         pyautogui.press("enter")
         time.sleep(1.0)
     return chatsend.deliver(_WebUI("Messenger", "https://www.messenger.com/",
-                                   steps, receiver), receiver, message)
+                                   steps, receiver), receiver, message, _repeated_to("Messenger", message))
 
 
 _PLATFORM_MAP = [
@@ -337,9 +391,19 @@ _PLATFORM_MAP = [
     ({"instagram", "ig", "insta"},            _send_instagram),
     ({"signal"},                               _send_signal),
     ({"slack"},                                _send_slack),
+    ({"teams"},                                lambda r, m: _desktop_send("Microsoft Teams", r, m)),
+    ({"messages", "imessage", "sms"},          lambda r, m: _desktop_send("Messages", r, m)),
     ({"discord"},                              _send_discord),
     ({"messenger", "facebook", "fb"},         _send_messenger),
 ]
+
+
+def _app_named(platform: str) -> str:
+    """'slack' or 'Slack app' -> 'Slack', as in _CHAT_APPS."""
+    key = platform.lower()
+    if "teams" in key:
+        return "Microsoft Teams"
+    return next((n for n in _CHAT_APPS if n.lower() in key), platform)
 
 
 def _resolve_platform(platform_str: str):
@@ -357,18 +421,26 @@ def send_message(
     session_memory=None,
 ) -> str:
     params       = parameters or {}
+    in_view      = False
     receiver     = params.get("receiver", "").strip()
     message_text = params.get("message_text", "").strip()
     platform     = str(params.get("platform") or "").strip()
 
-    if not receiver:
-        return outcome.failed("send_message", "no recipient was given")
     if not message_text:
-        return outcome.failed("send_message", "no message text was given",
-                              to=receiver)
+        return outcome.ask("send_message", "what should the message say?", to=receiver or None)
     if not platform:
-        # It used to be WhatsApp whenever nobody said.
-        return outcome.ask("send_message", "which app should it go through?", to=receiver)
+        # The app they have open, never another one. It used to be WhatsApp
+        # whenever nobody said.
+        platform, in_view, several = _open_chat_app()
+        if not platform:
+            return outcome.ask(
+                "send_message", (f"{', '.join(several)} are all running and none is on the "
+                                 f"screen - which one should it go through?" if several else
+                                 "no messaging app is open - which one should it go through?"),
+                to=receiver or None)
+        print(f"[SendMessage] using the open app: {platform}")
+    elif not receiver:
+        in_view = _open_chat_app()[:2] == (_app_named(platform), True)
     if not _PYAUTOGUI:
         return outcome.failed(
             "send_message",
@@ -377,32 +449,27 @@ def send_message(
             to=receiver, platform=platform,
         )
 
-    # The same words to the same person again within moments is nearly always a
-    # retry after an unclear answer, and it would arrive twice.
-    key = (platform.lower(), receiver.casefold(), message_text)
+    # The same words to the same person within moments is nearly always a retry
+    # after an unclear answer, and would arrive twice: asked about in _repeated_to,
+    # once it is known whose conversation is open.
     again = str(params.get("send_again", "")).lower() in ("true", "1", "yes")
-    with _recent_lock:
-        last = _recent.get(key)
-        if last and time.monotonic() - last < _REPEAT_WINDOW_S and not again:
-            return outcome.ask(
-                "send_message", f"this exact message was just sent to {receiver}, or may "
-                f"have been - send it a second time?", platform=platform, to=receiver)
 
-    print(f"[SendMessage] 📨 {platform} → {receiver} ({len(message_text)} characters)")
+    print(f"[SendMessage] 📨 {platform} → {receiver or 'the open chat'} ({len(message_text)} characters)")
     if player:
-        player.write_log(f"[msg] {platform} → {receiver}")
+        player.write_log(f"[msg] {platform} → {receiver or 'the open chat'}")
 
     hand = Handover()
     threading.Thread(
         target=_send_and_report,
-        args=(player, platform, receiver, message_text, key, hand),
+        args=(player, platform, receiver, message_text, again, hand, in_view),
         daemon=True, name="send-message",
     ).start()
     # Waited for: opening the chat, reading whose it is and seeing the message
     # arrive takes several seconds, and until then there is nothing true to say.
     # It also keeps the next step from taking the window away half way.
     result = hand.wait(_ANSWER_WAIT_S)
-    return result or outcome.started("send_message", platform=platform, to=receiver)
+    return result or outcome.started("send_message", platform=platform,
+                                     to=receiver or "the open chat")
 
 
 _ANSWER_WAIT_S = 45.0
@@ -410,15 +477,26 @@ _REPEAT_WINDOW_S = 180.0
 _recent: dict[tuple, float] = {}
 _recent_lock = threading.Lock()
 _one_at_a_time = threading.Lock()       # two would type into each other's window
+# Both belong to the one sending that holds the lock above.
+_again = [False]                        # the user said to send it a second time
+_looking_at = [""]                      # the chat app on the user's screen right now
+_sending_to: list[str] = []             # whose conversation it turned out to be
 
 
 def _send_and_report(player, platform: str, receiver: str, message_text: str,
-                     key: tuple, hand: Handover) -> None:
+                     again: bool, hand: Handover, in_view: bool = False) -> None:
     """Do the sending, then say what actually happened — including when it did
     not happen, and including when nobody can tell."""
+    app, title = platform, ""
     try:
         with _one_at_a_time:
-            result = _resolve_platform(platform)(receiver, message_text)
+            _again[0] = again
+            _looking_at[0] = _app_named(platform) if in_view else ""
+            _sending_to[:] = []
+            try:
+                result = _resolve_platform(platform)(receiver, message_text)
+            finally:
+                title = _sending_to[0] if _sending_to else ""
     except Exception as exc:
         print(f"[SendMessage] {type(exc).__name__}: {exc}")
         # Where it stopped is not known, so neither is whether Enter was pressed.
@@ -431,13 +509,13 @@ def _send_and_report(player, platform: str, receiver: str, message_text: str,
     verified = result.startswith(f"status={outcome.DONE} ")
     if verified or result.startswith(f"status={outcome.UNVERIFIED} "):
         with _recent_lock:
-            _recent[key] = time.monotonic()
+            _recent[(app.lower(), (title or receiver).casefold(), message_text)] = time.monotonic()
 
     # The status line goes to the TERMINAL; the activity log is for the
     # conversation and for things that went wrong.
     print(f"[SendMessage] {'✅' if verified else '⚠️'} {result[:200]}")
     if player and outcome.is_problem(result):
-        player.write_log(f"[msg] the message to {receiver} was not confirmed — "
+        player.write_log(f"[msg] the message to {title or receiver or 'the open chat'} was not confirmed — "
                          f"see the terminal")
     if hand.give(result):
         return                      # the tool's own answer carries it
@@ -458,17 +536,22 @@ def _send_and_report(player, platform: str, receiver: str, message_text: str,
 TOOL = {
     "name": "send_message",
     "description": (
-        "Sends a text message to a person in WhatsApp, Slack, Telegram or another "
-        "messaging app on this computer. Give 'receiver' exactly as the user named "
-        "them; never complete a name or choose between people yourself. Write "
-        "'message_text' in the language the message should be in, exactly what they "
+        "Sends a text message in WhatsApp, Slack, Telegram or another messaging app on "
+        "this computer. It uses the app and the chat the user already has open. "
+        "Nobody named ('send: I will be late', 'usko bhej do', 'reply yes'): call it with "
+        "message_text ALONE - it goes to the chat that is open; do not ask to whom. "
+        "Somebody named: give 'receiver' exactly as the user said it, never completed or "
+        "chosen between people by you; an open chat of theirs is used, otherwise they are "
+        "searched for in the open app. Give 'platform' only when the user names an app. Do "
+        "not open an app or search for the person yourself first. "
+        "Write 'message_text' in the language the message should be in, exactly what they "
         "asked to be said. "
-        "It opens the conversation, reads whose it is and what is in the box BEFORE "
-        "sending, and looks again afterwards; this takes some seconds. status=done: it "
-        "was seen in that conversation - say who it went to, using 'to'. status=ask: "
-        "nothing was sent; put the question to the user, then call again with the name "
-        "they choose. status=failed: nothing was sent; say why. status=unverified: it "
-        "may have gone - never send it again by yourself."
+        "It reads whose chat is open and what is in the box BEFORE sending, and looks again "
+        "afterwards; this takes some seconds. status=done: it was seen in that conversation - "
+        "say who it went to and in which app, using 'to' and 'platform'. status=ask: nothing "
+        "was sent; put the question to the user, then call again with their answer. "
+        "status=failed: nothing was sent; say why. status=unverified: it may have gone - "
+        "never send it again by yourself."
     ),
     "tier": "core",
     "parameters": {
@@ -476,7 +559,7 @@ TOOL = {
         "properties": {
             "receiver": {
                 "type": "STRING",
-                "description": "Recipient contact name"
+                "description": "The person or group, exactly as the user named them. LEAVE IT OUT when they named nobody: the message then goes to the chat that is open."
             },
             "message_text": {
                 "type": "STRING",
@@ -484,7 +567,7 @@ TOOL = {
             },
             "platform": {
                 "type": "STRING",
-                "description": "The app the user named, in this request or earlier: WhatsApp, Slack, Telegram, Signal, Discord, Instagram, Messenger. LEAVE IT OUT when they named none - do not pick one for them; the tool then asks."
+                "description": "The app the user named, in this request or earlier: WhatsApp, Slack, Telegram, Signal, Discord, Instagram, Messenger. LEAVE IT OUT when they named none: the app they have open is used."
             },
             "send_again": {
                 "type": "BOOLEAN",
@@ -492,7 +575,6 @@ TOOL = {
             }
         },
         "required": [
-            "receiver",
             "message_text"
         ]
     },

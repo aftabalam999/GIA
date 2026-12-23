@@ -165,6 +165,17 @@ def _ask(platform: str, to: str, question: str, **facts: Any) -> str:
     return outcome.ask(TOOL, question, platform=platform, to=to, sent=False, **facts)
 
 
+def _box(chat: dict):
+    """The message box as [ymin, xmin, ymax, xmax], or None. It is at the bottom of
+    the window; one reported higher up is something else, a call button perhaps."""
+    try:
+        y0, x0, y1, x1 = (float(v) for v in chat.get("message_box_2d") or ())
+    except (TypeError, ValueError):
+        return None
+    ok = 0 <= y0 < y1 <= 1000 and 0 <= x0 < x1 <= 1000 and (y0 + y1) / 2 >= 650
+    return [y0, x0, y1, x1] if ok else None
+
+
 def _chat(ui, ready=None) -> Optional[dict]:
     """The open conversation as read; read again once if `ready` says not yet."""
     got = None
@@ -180,9 +191,17 @@ def _chat(ui, ready=None) -> Optional[dict]:
 # ─────────────────────────────────────────────────────────────────────────────
 #  The sending
 # ─────────────────────────────────────────────────────────────────────────────
-def deliver(ui, receiver: str, message: str) -> str:
+def deliver(ui, receiver: str, message: str, repeated=None, looking: bool = True) -> str:
     """`ui` drives one application (see actions/send_message.py). Returns an
-    outcome line; `done` means the message was seen in that conversation."""
+    outcome line; `done` means the message was seen in that conversation.
+
+    With no `receiver` it goes to the conversation that is open: somebody who
+    has a chat in front of them and says "send this" means that chat. When they are
+    not `looking` at it - the app was left open behind something else - its name
+    is put to them first. With a receiver,
+    an open chat that is already theirs is used as it is, and only otherwise is
+    the name searched for. `repeated(title)` may say that this same message has
+    just gone to that conversation."""
     p = ui.name
 
     ok, why = ui.open()
@@ -193,7 +212,26 @@ def deliver(ui, receiver: str, message: str) -> str:
 
     # ── Which conversation ─────────────────────────────────────────────────
     picked = receiver
-    if ui.searches:
+    # With a conversation open its message box is there too: look again without it.
+    boxed = lambda c: bool(_box(c)) or not words(c.get("open_conversation", ""))
+    chat = _chat(ui, boxed)
+    here = str((chat or {}).get("open_conversation") or "").strip()
+    if not receiver:
+        if not chat:
+            return _stop(p, "", f"{p} could not be read, so it is not known whose "
+                                f"conversation is open")
+        if not words(here):
+            return _ask(p, "", f"no conversation is open in {p} - who should it go to?")
+        if not looking:
+            return _ask(p, here, f"the chat open in {p} is {here} - send it there?",
+                        note=f"on yes, call again with receiver={here}")
+        receiver = picked = here
+    # "Rahul" is Rahul Sharma's open chat, but not the open group "Rahul birthday".
+    is_open = bool(chat) and (match(receiver, here) == "exact" or (
+        match(receiver, here) == "part" and chat.get("kind") == "person"))
+    if is_open:
+        picked = here
+    elif ui.searches:
         ui.search(receiver)
         ui.wait(1.2)
         seen = (ui.read(RESULTS.format(app=p, name=receiver))
@@ -241,7 +279,8 @@ def deliver(ui, receiver: str, message: str) -> str:
         title = str(c.get("open_conversation") or "")
         return bool(match(receiver, title)) and same_chat(picked, title)
 
-    chat = _chat(ui, right)
+    if not is_open:
+        chat = _chat(ui, lambda c: right(c) and boxed(c))
     if not chat:
         return _stop(p, receiver, f"{p} could not be read, so it is not known whose "
                                   f"conversation is open")
@@ -249,6 +288,9 @@ def deliver(ui, receiver: str, message: str) -> str:
     if not right(chat):
         return _stop(p, receiver, f"the conversation that is open is "
                                   f"{title or 'not shown'}, not {picked}")
+    if repeated and repeated(title):
+        return _ask(p, title, f"this exact message was just sent to {title}, or may have "
+                              f"been - send it a second time?")
     draft = str(chat.get("message_box_text") or "").strip()
     if draft and not holds(draft, message):
         return _ask(p, title, f"there is an unsent text in the box for {title}: "
@@ -258,8 +300,12 @@ def deliver(ui, receiver: str, message: str) -> str:
     if not ui.in_front():
         return _stop(p, title, "another window came to the front")
     if not draft:
-        if not ui.click(chat.get("message_box_2d")):
-            return _stop(p, title, "the message box was not found")
+        # Not located (a weaker model reads names well and places poorly): the apps
+        # put the cursor there when a chat opens, so it is typed without a click.
+        # Safe either way - what the box holds is read before Enter.
+        box = _box(chat)
+        if box and not ui.click(box):
+            return _stop(p, title, "the message box could not be clicked")
         ui.wait(0.3)
         ui.paste(message)
         ui.wait(0.6)
