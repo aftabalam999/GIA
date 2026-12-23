@@ -1134,8 +1134,10 @@ class ProvidersOverlay(_HudOverlay):
                        if good else (tail[-1][:150] if tail else "pip failed"))
             except Exception as e:
                 good, msg = False, f"{type(e).__name__}: {str(e)[:120]}"
-            QTimer.singleShot(0, lambda: self._say(pid, msg,
-                                                   C.GREEN if good else C.RED))
+            try:                            # a signal: a timer does not fire from here
+                self._said.emit(pid, msg, C.GREEN if good else C.RED)
+            except RuntimeError:
+                pass
 
         threading.Thread(target=work, daemon=True).start()
 

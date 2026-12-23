@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import string
+import sys
 import threading
 import time
 from pathlib import Path
@@ -1051,6 +1052,11 @@ class DashboardServer:
                     self._wake_callback()
             return JSONResponse({"ok": True})
 
+        @app.get("/api/session")
+        async def session_ep(req: Request):
+            """Is this phone still signed in? Asked before it connects again."""
+            return JSONResponse({"ok": _auth(req)}, status_code=200 if _auth(req) else 401)
+
         @app.post("/api/wake")
         async def wake_ep(req: Request):
             if not _auth(req):
@@ -1318,6 +1324,10 @@ class DashboardServer:
         # port another socket already holds — which is exactly the condition
         # being tested for, so setting it made the probe always succeed.
         _probe = _socket.socket()
+        if sys.platform != "win32":
+            # Elsewhere it means what is wanted: a port still cooling down after a
+            # restart is free, one that something listens on is not.
+            _probe.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
         try:
             _probe.bind(("0.0.0.0", SECURE_PORT if use_ssl else PORT))
         except OSError as exc:

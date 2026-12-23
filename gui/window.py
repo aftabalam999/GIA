@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
     _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
+    _talk_key_sig   = pyqtSignal()           # push-to-talk restored: bind its key here
     _phone_sig      = pyqtSignal()           # a phone paired (dashboard thread)
     _apps_sig       = pyqtSignal(list)       # Deck: the open apps, looked up off the UI thread
     _video_open_sig  = pyqtSignal(str, str, bool, str)  # video, title, muted, audio
@@ -421,6 +422,7 @@ class MainWindow(QMainWindow):
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
         self._cam_stream_sig.connect(self._on_cam_stream)
         self._phone_sig.connect(self._on_phone_connected)
+        self._talk_key_sig.connect(lambda: self._apply_ptt_shortcut(True))
         self._cam_frame_sig.connect(self._on_cam_frame)
         self._wake_btns_sig.connect(self._refresh_wake_btns)
         self._video_open_sig.connect(self._on_video_open)
@@ -504,14 +506,16 @@ class MainWindow(QMainWindow):
                 )
 
     def start_camera_stream(self) -> None:
-        self._cam_stream_sig.emit(True)
         if self._cam_thread is not None and self._cam_thread.is_alive() and not self._cam_stop.is_set():
+            self._cam_stream_sig.emit(True)
             return                          # already running: one loop per camera
         # Its own stop flag: clearing a shared one revived a loop that was
         # just ending, and two of them then read the same camera.
         before, self._cam_stop = self._cam_thread, threading.Event()
         self._cam_thread = threading.Thread(target=self._cam_loop, args=(self._cam_stop, before),
                                             daemon=True, name="cam-stream")
+        # After the new flag is in place, or the old loop's "off" could come last.
+        self._cam_stream_sig.emit(True)
         self._cam_thread.start()
 
     def _cam_loop(self, stop, before=None) -> None:

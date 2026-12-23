@@ -40,7 +40,7 @@ def _parse_date(raw: str) -> str:
         "tomorrow": today + timedelta(days=1),
     }
     for key, val in relative.items():
-        if key in lower:
+        if key == lower:
             return val.strftime("%Y-%m-%d")
 
     try:

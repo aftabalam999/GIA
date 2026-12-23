@@ -107,7 +107,7 @@ WORKSPACE = BASE_DIR / "workspace"
 MANIFEST = (
     "core/__init__.py", "core/cloud.py", "core/action_loader.py", "core/confirm.py",
     "core/gemini.py", "core/lazyimport.py", "core/outcome.py", "core/plugin_loader.py",
-    "core/prompt.txt", "core/undo.py",
+    "core/private.py", "core/prompt.txt", "core/undo.py",
     # the engines both bodies run
     "core/tasks/__init__.py", "core/tasks/agents.py", "core/tasks/brain.py",
     "core/tasks/desktop.py", "core/tasks/engine.py", "core/tasks/research.py",

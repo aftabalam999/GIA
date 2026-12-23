@@ -28,6 +28,7 @@ from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
+from core.private import WHY, is_private
 
 def _get_api_key() -> str:
     config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
@@ -50,7 +51,7 @@ def _gemini_client(tier: str = gemini.SMART):
 
 def _detect_type(path: Path) -> str:
     ext = path.suffix.lower().lstrip(".")
-    image_exts = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "svg", "ico"}
+    image_exts = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "heic", "heif"}
     video_exts = {"mp4", "avi", "mov", "mkv", "wmv", "flv", "webm", "m4v", "3gp"}
     audio_exts = {"mp3", "wav", "ogg", "m4a", "aac", "flac", "wma", "opus"}
     code_exts  = {"py", "js", "ts", "jsx", "tsx", "html", "css", "java", "c",
@@ -58,6 +59,7 @@ def _detect_type(path: Path) -> str:
                   "bash", "ps1", "lua", "r", "m", "sql", "yaml", "toml"}
     archive_exts = {"zip", "rar", "tar", "gz", "7z", "bz2", "xz"}
 
+    if ext == "svg":       return "xml"         # a drawing in text; Pillow cannot open it
     if ext in image_exts:  return "image"
     if ext in video_exts:  return "video"
     if ext in audio_exts:  return "audio"
@@ -185,7 +187,8 @@ def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
 def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "summarize"
 
-    def _extract_pdf_text(max_chars=50000) -> str:
+    # Whole for what is saved; cut only for what a model reads, and then said.
+    def _extract_pdf_text(max_chars=None) -> str:
         text = ""
         try:
             import pdfplumber
@@ -207,6 +210,11 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
         text = _extract_pdf_text()
         if not text.strip():
             return "Could not extract text from PDF (may be scanned/image-based)."
+        cut = ""
+        if action != "extract_text" and len(text) > 50000:
+            cut  = (f"[Only the first {50000 * 100 // len(text)}% of this PDF was read - "
+                    f"tell the user]\n")
+            text = text[:50000]
 
         if action == "extract_text":
             out = _output_path(path, "text", ".txt")
@@ -227,8 +235,8 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
             if len(result) > 600 and params.get("save", True):
                 out = _output_path(path, action, ".txt")
                 out.write_text(result, encoding="utf-8")
-                return f"{result[:400]}...\n\nFull result saved: {out.name}"
-            return result
+                return f"{cut}{result[:400]}...\n\nFull result saved: {out.name}"
+            return cut + result
         except Exception as e:
             return f"AI analysis failed: {e}"
 
@@ -270,10 +278,10 @@ def _process_text_doc(path: Path, file_type: str, action: str,
                 from docx import Document
                 doc  = Document(path)
                 return "\n".join(p.text for p in doc.paragraphs)
-            except ImportError:
-                return "python-docx not installed."
             except Exception as e:
-                return f"Read failed: {e}"
+                raise RuntimeError("this Word file could not be opened" + (
+                    " - it is in the old .doc format; save it as .docx first"
+                    if path.suffix.lower() == ".doc" else f" ({e})")) from e
         else:
             return path.read_text(encoding="utf-8", errors="ignore")
 
@@ -716,7 +724,10 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
             return f"List failed: {e}"
 
     if action == "extract":
-        dest = Path(params.get("destination", str(path.parent / path.stem)))
+        dest = Path(params["destination"]).expanduser() if params.get("destination") \
+            else path.parent / path.stem
+        if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+            dest = _output_path(dest, "extracted")      # never over files that are there
         dest.mkdir(parents=True, exist_ok=True)
         try:
             shutil.unpack_archive(path, dest)
@@ -774,6 +785,9 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
     if not path.is_file():
         return f"Path is not a file: {file_path_str}"
 
+    if is_private(path):
+        return outcome.failed("file_processor", WHY, file=path.name)
+
     file_type   = _detect_type(path)
     action      = (parameters.get("action") or "").lower().strip()
     instruction = parameters.get("instruction", "")
@@ -785,6 +799,11 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
         player.write_log(log_msg)
 
     if file_type == "unknown":
+        with open(path, "rb") as f:
+            if b"\x00" in f.read(8192):
+                return outcome.failed("file_processor", f"{path.suffix or 'this kind of'} files cannot "
+                                      f"be read - it is not text, and nothing is known of what is in it",
+                                      file=path.name)
         try:
             content = path.read_text(encoding="utf-8", errors="ignore")[:10000]
             model   = _gemini_client()
@@ -814,6 +833,24 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
     # type: "translate this" on a text file used to answer with a summary.
     if instruction and not action and file_type in ("pdf", "docx", "text"):
         action = "custom"
+
+    if path.suffix.lower() in (".heic", ".heif"):
+        # An iPhone's photos. Pillow cannot open them; macOS can.
+        if not shutil.which("sips"):
+            return outcome.failed("file_processor", "HEIC photos can only be opened on a Mac; "
+                                  "save it as a JPEG first", file=path.name)
+        with tempfile.TemporaryDirectory(prefix="gia_") as tmp:
+            jpg = Path(tmp) / f"{path.stem}.jpg"
+            subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(jpg)],
+                           capture_output=True, timeout=30)
+            if not jpg.exists():
+                return outcome.failed("file_processor", "this photo could not be opened", file=path.name)
+            result = _process_image(jpg, action, params, speak)
+            for made in Path(tmp).iterdir():            # what it saved goes beside the photo
+                if made != jpg:
+                    shutil.move(str(made), str(_output_path(path.parent / made.name, "heic")
+                                               if (path.parent / made.name).exists() else path.parent / made.name))
+        return outcome.untrusted("file:heic", result)
 
     handler = dispatch.get(file_type)
     if not handler:

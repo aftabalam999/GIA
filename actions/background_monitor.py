@@ -6,8 +6,8 @@ No crypto, no finance, no uninvited tracking.
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import datetime
-from pathlib import Path
 
 
 # ── Blocked categories (never monitor regardless of what user says) ────────────
@@ -22,14 +22,20 @@ _BLOCKED = {
 }
 
 def _is_blocked(topic: str) -> bool:
-    t = topic.lower()
-    return any(word in t for word in _BLOCKED)
+    # Whole words ("deficit" is not "defi"), and any word with "crypto" in it.
+    words = re.findall(r"\w+", topic.lower())
+    roots = ("crypto", "kripto", "cripto", "krypto", "крипто", "仮想通貨", "暗号資産")
+    return any(w in _BLOCKED or any(r in w for r in roots) for w in words)
 
 
 # ── Slug / hash helpers ────────────────────────────────────────────────────────
 
 def _slug(topic: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", topic.lower().strip())[:40].strip("_")
+    # Combining marks belong to their letters: \w drops the vowel signs of Hindi,
+    # and a-z alone turned every topic in another script into the same "".
+    text = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " "
+                   for c in topic.lower())
+    return "_".join(text.split())[:60]
 
 def _title_hash(title: str) -> str:
     return hashlib.md5(title.encode("utf-8", errors="ignore")).hexdigest()[:12]
@@ -42,16 +48,19 @@ def _load() -> dict:
     data = load_memory().get("monitors", {})
     return data if isinstance(data, dict) else {}
 
-def _save(monitors: dict) -> None:
-    from memory.memory_manager import load_memory, MEMORY_PATH, _lock
-    memory = load_memory()
-    memory["monitors"] = monitors
-    with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+def _change(fn):
+    """Read, change and write the topics as one step -> what `fn` returned."""
+    from memory import memory_manager as mm
+    with mm._lock:
+        memory = mm.load_memory()
+        monitors = memory.get("monitors")
+        if not isinstance(monitors, dict):
+            monitors = memory["monitors"] = {}
+        before = json.dumps(monitors, sort_keys=True)
+        said = fn(monitors)
+        if json.dumps(monitors, sort_keys=True) != before:
+            mm._write(memory)
+        return said
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────
@@ -62,37 +71,39 @@ def add_monitor(topic: str) -> str:
         return "Please specify a topic to monitor."
     if _is_blocked(topic):
         return "I don't monitor crypto or financial topics."
-    monitors = _load()
-    slug = _slug(topic)
-    if slug in monitors:
-        return f"Already monitoring: {monitors[slug]['topic']}"
-    monitors[slug] = {
-        "topic":      topic,
-        "added":      datetime.now().strftime("%Y-%m-%d"),
-        "last_check": "",
-        "last_hash":  "",
-    }
-    _save(monitors)
-    print(f"[Monitor] ➕ Added: {topic}")
-    return f"Now monitoring: {topic}"
+
+    def add(monitors):
+        slug = _slug(topic)
+        if not slug:
+            return "Please specify a topic to monitor."
+        if slug in monitors:
+            return f"Already monitoring: {monitors[slug]['topic']}"
+        monitors[slug] = {
+            "topic":      topic,
+            "added":      datetime.now().strftime("%Y-%m-%d"),
+            "last_check": "",
+            "last_hash":  "",
+        }
+        return f"Now monitoring: {topic}"
+
+    return _change(add)
 
 
 def remove_monitor(topic: str) -> str:
     topic = topic.strip().lower()
-    monitors = _load()
-    # exact slug match first
-    slug = _slug(topic)
-    if slug in monitors:
-        label = monitors.pop(slug)["topic"]
-        _save(monitors)
-        return f"Stopped monitoring: {label}"
-    # partial match fallback
-    for key, val in list(monitors.items()):
-        if topic in val.get("topic", "").lower():
-            label = monitors.pop(key)["topic"]
-            _save(monitors)
-            return f"Stopped monitoring: {label}"
-    return f"Not found in monitored topics: {topic}"
+
+    def remove(monitors):
+        if not topic:
+            return "Which topic should I stop monitoring?"
+        # The exact topic first, then one that contains the words.
+        key = _slug(topic)
+        if key not in monitors:
+            key = next((k for k, v in monitors.items() if topic in v.get("topic", "").lower()), None)
+        if key is None:
+            return f"Not found in monitored topics: {topic}"
+        return f"Stopped monitoring: {monitors.pop(key)['topic']}"
+
+    return _change(remove)
 
 
 def list_monitors() -> list[str]:
@@ -154,6 +165,13 @@ def check_all() -> list[str]:
             print(f"[Monitor] ⚠️ Check failed for '{topic}': {e}")
 
     if changed:
-        _save(monitors)
+        # The news took a while: only these results are written, so a topic
+        # added or removed meanwhile stays that way.
+        def note(now):
+            for slug, data in monitors.items():
+                if slug in now:
+                    now[slug].update(last_check=data.get("last_check", ""),
+                                     last_hash=data.get("last_hash", ""))
+        _change(note)
 
     return alerts

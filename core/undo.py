@@ -57,6 +57,11 @@ _stack: list[_Entry] = []
 _lock = threading.Lock()
 
 
+class CannotUndo(Exception):
+    """Raised by an undo that found it could not, or should not, go ahead. Its
+    text is what the user is told - instead of "Undone:" in front of it."""
+
+
 def push_undo(label: str, undo_fn: Callable[[], str]) -> None:
     """Record that `label` just happened and `undo_fn()` reverses it.
 
@@ -109,7 +114,7 @@ def undo_last() -> str:
     try:
         detail = entry.undo() or ""
     except Exception as e:
-        return f"Could not undo '{entry.label}': {e}"
+        return f"NOT undone ({entry.label}): {e}"
 
     return f"Undone: {entry.label}." + (f" {detail}" if detail else "")
 

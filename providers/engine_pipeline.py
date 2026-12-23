@@ -143,6 +143,7 @@ class PipelineEngine:
         self._history: list[dict] = []
         self._queue: asyncio.Queue = asyncio.Queue()
         self._gen: Optional[asyncio.Task] = None
+        self._cut_off = False           # the user stopped this answer
         self._closed = False
         # Tool calls handed out and not yet answered. A model that emits two
         # calls in one turn must have BOTH answered before the next generation,
@@ -410,8 +411,13 @@ class PipelineEngine:
         was already said was heard, and deleting it would make the assistant
         deny having said something the user is replying to.
         """
-        if self._gen and not self._gen.done():
+        if self.busy():
+            self._cut_off = True
             self._gen.cancel()
+
+    def busy(self) -> bool:
+        """Is an answer being produced right now?"""
+        return bool(self._gen and not self._gen.done())
 
     # ── generation ───────────────────────────────────────────────────────────
     def _queue_generation(self) -> None:
@@ -581,6 +587,11 @@ class PipelineEngine:
                 self._gen = asyncio.create_task(self._generate())
 
         except asyncio.CancelledError:
+            if self._cut_off:
+                # The turn is over all the same. Unsaid, the app went on throwing
+                # away audio until the end of the NEXT answer.
+                self._cut_off = False
+                await self._emit(Msg.turn_end())
             raise
         except Exception as e:
             # A failed generation must still end the turn. Without this the UI

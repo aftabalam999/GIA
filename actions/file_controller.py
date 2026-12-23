@@ -1,6 +1,7 @@
 import os
 import shutil
 import platform
+import time
 from pathlib import Path
 from datetime import datetime
 
@@ -11,7 +12,8 @@ except ImportError:
     _SEND2TRASH = False
 
 from core import outcome
-from core.undo import push_undo
+from core.private import is_private
+from core.undo import CannotUndo, push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -25,18 +27,18 @@ def _undo_move(src: Path, dst: Path):
     """Reverse of a move: put it back where it came from."""
     def _fn():
         if not dst.exists():
-            return f"'{dst.name}' is no longer there — nothing moved back."
+            raise CannotUndo(f"'{dst.name}' is no longer there.")
         # Something new took the old name since: moving back would overwrite it.
         if src.exists():
-            return (f"There is already a '{src.name}' in {src.parent.name}/ — "
-                    f"leaving both where they are rather than overwrite it.")
+            raise CannotUndo(f"there is already a '{src.name}' in {src.parent.name}/, "
+                             f"and it would be overwritten.")
         src.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(dst), str(src))
         return f"'{src.name}' is back in {src.parent.name}/."
     return _fn
 
 
-def _undo_create(target: Path):
+def _undo_create(target: Path, made: bytes | None = None):
     """Reverse of a create: remove what we made — and only if we still made it.
 
     Deliberately refuses to touch a directory that has since been filled: the
@@ -46,26 +48,30 @@ def _undo_create(target: Path):
             return f"'{target.name}' is already gone."
         if target.is_dir():
             if any(target.iterdir()):
-                return (f"'{target.name}' is not empty any more — "
-                        f"leaving it alone rather than deleting your files.")
+                raise CannotUndo(f"'{target.name}' is not empty any more, and what is in it "
+                                 f"would be deleted.")
             target.rmdir()
         else:
-            target.unlink()
+            if made is not None and target.read_bytes() != made:
+                raise CannotUndo(f"'{target.name}' was changed since, and that work would be lost.")
+            _discard(target)
         return f"Removed '{target.name}'."
     return _fn
 
 
-def _undo_write(target: Path, previous: str | None):
+def _undo_write(target: Path, previous: bytes | None, written: bytes):
     """Reverse of a write: restore the old contents, or remove a file that did
     not exist before the write created it."""
     def _fn():
+        if target.exists() and target.read_bytes() != written:
+            raise CannotUndo(f"'{target.name}' was changed since, and that work would be lost.")
         if previous is None:
             if target.exists():
-                target.unlink()
+                _discard(target)
                 return f"Removed '{target.name}' — it did not exist before."
             return f"'{target.name}' is already gone."
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(previous, encoding="utf-8")
+        target.write_bytes(previous)
         return f"Restored the previous contents of '{target.name}'."
     return _fn
 
@@ -91,8 +97,8 @@ def _restore_from_trash(original: Path) -> str:
                         return f"'{original.name}' restored from the Recycle Bin."
         except Exception as e:
             print(f"[file] Recycle Bin restore failed: {e}")
-    return (f"'{original.name}' is in the Recycle Bin — I could not pull it back "
-            f"automatically, but it is there and can be restored by hand.")
+    raise CannotUndo(f"'{original.name}' is in the Trash and has to be put back from there by "
+                     f"hand; nothing was lost.")
 
 
 _SAFE_ROOTS: list[Path] = [
@@ -103,6 +109,8 @@ def _is_safe_path(target: Path) -> bool:
     """Is the given path inside _SAFE_ROOTS? If not, reject the operation."""
     try:
         resolved = target.resolve()
+        if is_private(resolved):
+            return False
         return any(
             resolved == root.resolve() or resolved.is_relative_to(root.resolve())
             for root in _SAFE_ROOTS
@@ -273,7 +281,7 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
                                f"{target.name} already exists - replace it, add to it, "
                                f"or use another name?", path=target)
         target.write_text(content, encoding="utf-8")
-        push_undo(f"created {target.name}", _undo_create(target))
+        push_undo(f"created {target.name}", _undo_create(target, target.read_bytes()))
         return _written("create_file", target, content)
     except Exception as e:
         return f"Could not create file: {e}"
@@ -464,33 +472,49 @@ def write_file(path: str, name: str = "", content: str = "",
             return f"Access denied: {target}"
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        # Snapshot before writing. None means "did not exist", which is a
-        # different undo (delete it) from "existed and had this in it".
-        previous: str | None = None
+        # Snapshot before writing, as bytes: read as text with the odd ones
+        # dropped, "undo" gave back a file that was not the one that was there.
+        # None means "did not exist", which is a different undo (remove it).
+        previous: bytes | None = None
         undoable = True
         if target.exists():
-            try:
-                if target.stat().st_size > _UNDO_CONTENT_LIMIT:
-                    undoable = False       # too large to hold in memory
-                else:
-                    previous = target.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
-                undoable = False           # binary, locked, unreadable
+            if not target.is_file():
+                return f"Not a file: {target.name}"
+            with open(target, "rb") as f:
+                if b"\x00" in f.read(8192):
+                    return outcome.failed("file_controller", "that is not a text file (a document, "
+                                          "picture or program); writing text would destroy it",
+                                          path=target)
+            if target.stat().st_size > _UNDO_CONTENT_LIMIT:
+                undoable = False           # too large to hold in memory
+            else:
+                previous = target.read_bytes()
 
-        mode = "a" if append else "w"
-        with open(target, mode, encoding="utf-8") as f:
+        before = target.stat().st_size if target.exists() else 0
+        with open(target, "a" if append else "w", encoding="utf-8") as f:
             f.write(content)
+        added = content.replace("\n", os.linesep).encode("utf-8")
 
-        action = "Appended to" if append else "Written to"
+        # Compared as bytes: an older file in another encoding is not readable
+        # as UTF-8, and an append that had worked was called failed.
+        with open(target, "rb") as f:
+            if append:
+                f.seek(before)
+            if f.read() != added:
+                return outcome.failed("file_controller", "the file does not hold what was written",
+                                      wanted="append" if append else "write", path=target)
         if undoable:
-            push_undo(f"wrote to {target.name}", _undo_write(target, previous))
-            return _written("append" if append else "write", target, content, append,
-                            replaced=(previous is not None and not append) or None)
-        return (f"{action}: {target.name}. "
-                f"(Too large to keep a copy of the old contents, so this one "
-                f"cannot be undone.)")
+            push_undo(f"wrote to {target.name}", _undo_write(target, previous, target.read_bytes()))
+        return outcome.done("file_controller", wanted="append" if append else "write", path=target,
+                            size=target.stat().st_size, verified=True,
+                            replaced=(before > 0 and not append) or None,
+                            note=None if undoable else "too large to keep a copy, so it cannot be undone")
     except Exception as e:
         return f"Could not write file: {e}"
+
+
+# Program folders with tens of thousands of files, never what a person looks for.
+_NOT_SEARCHED = {"library", "node_modules", "__pycache__", "venv", "site-packages", "appdata"}
 
 
 def find_files(name: str = "", extension: str = "",
@@ -502,30 +526,47 @@ def find_files(name: str = "", extension: str = "",
         if not search_path.exists():
             return f"Search path not found: {path}"
 
-        results    = []
-        dir_count  = 0
-        max_dirs   = 500  # performance + safety limit
-
-        for item in search_path.rglob("*"):
-            if item.is_dir():
-                dir_count += 1
-                if dir_count > max_dirs:
-                    break
-                continue
-            if not item.is_file():
-                continue
-            if extension and item.suffix.lower() != extension.lower():
-                continue
-            if name and name.lower() not in item.name.lower():
-                continue
-            size = _format_size(item.stat().st_size)
-            results.append(f"📄 {item.name} ({size}) — {item.parent}")
-            if len(results) >= max_results:
+        extension = extension.strip().lower()
+        if extension and not extension.startswith("."):
+            extension = "." + extension
+        results, unfinished = [], False
+        deadline = time.monotonic() + 8.0
+        # Nearest folders first: what people mean is rarely ten levels down.
+        queue = [search_path]
+        while queue and len(results) < max_results:
+            if time.monotonic() > deadline:
+                unfinished = True
                 break
+            try:
+                entries = sorted(os.scandir(queue.pop(0)), key=lambda x: x.name.lower())
+            except OSError:
+                continue
+            for item in entries:
+                if item.name.startswith("."):
+                    continue
+                try:
+                    if item.is_dir(follow_symlinks=False):
+                        if item.name.lower() not in _NOT_SEARCHED:
+                            queue.append(Path(item.path))
+                        continue
+                    if extension and not item.name.lower().endswith(extension):
+                        continue
+                    if name and name.lower() not in item.name.lower():
+                        continue
+                    found = Path(item.path)
+                    results.append(f"📄 {found.name} ({_format_size(item.stat().st_size)}) — {found.parent}")
+                except OSError:
+                    continue
+                if len(results) >= max_results:
+                    break
 
+        query = name or extension or "files"
+        if not results and unfinished:
+            return outcome.unverified("file_controller", f"no {query} was found in the part of "
+                                      f"{search_path.name}/ that could be searched in time; it may still "
+                                      f"exist - search a smaller folder", path=search_path)
         if not results:
-            query = name or extension or "files"
-            return f"No {query} found in {search_path.name}/"
+            return f"No {query} found in {search_path.name}/ (hidden and system folders are not searched)."
 
         return f"Found {len(results)} file(s):\n" + "\n".join(results)
 
@@ -581,6 +622,35 @@ def get_disk_usage(path: str = "home") -> str:
         return f"Could not get disk usage: {e}"
 
 
+def undo_moves(journal):
+    """Reverse of many moves at once: [(where it was, where it went), ...]."""
+    entries = tuple(journal)
+
+    def _fn():
+        restored = 0
+        for origin, moved_to in entries:
+            try:
+                if moved_to.exists() and not origin.exists():
+                    origin.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(moved_to), str(origin))
+                    restored += 1
+            except Exception as e:
+                print(f"[file] undo moves: {moved_to.name}: {e}")
+        # Clear away the folders that were made, but only while they are
+        # empty — anything the user put in since stays.
+        for folder in {m.parent for _o, m in entries}:
+            try:
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            except Exception:
+                pass
+        if not restored:
+            raise CannotUndo("none of those files could be put back.")
+        left = len(entries) - restored
+        return f"{restored} file(s) put back." + (f" {left} could not be." if left else "")
+    return _fn
+
+
 def organize_desktop() -> str:
     type_map = {
         "Images":    {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".ico", ".heic"},
@@ -629,26 +699,7 @@ def organize_desktop() -> str:
         # thing the assistant can do to a person's files, and it was completely
         # ungated.
         if journal:
-            def _undo_organize(entries=tuple(journal)):
-                restored = 0
-                for origin, moved_to in entries:
-                    try:
-                        if moved_to.exists():
-                            origin.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.move(str(moved_to), str(origin))
-                            restored += 1
-                    except Exception as e:
-                        print(f"[file] undo organize: {moved_to.name}: {e}")
-                # Clear away the folders we created, but only while they are
-                # empty — anything the user put in since stays.
-                for folder in {m.parent for _o, m in entries}:
-                    try:
-                        if folder.exists() and folder.is_dir() and not any(folder.iterdir()):
-                            folder.rmdir()
-                    except Exception:
-                        pass
-                return f"{restored} file(s) put back on the desktop."
-            push_undo(f"organized the desktop ({len(journal)} files)", _undo_organize)
+            push_undo(f"organized the desktop ({len(journal)} files)", undo_moves(journal))
 
         result = f"Desktop organized: {len(moved)} files moved."
         if moved:

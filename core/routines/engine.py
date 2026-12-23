@@ -218,9 +218,10 @@ class RoutineEngine:
 
     def update(self, rid: str, **fields) -> dict:
         with self._lock:
-            r = self._find(rid)
-            if r is None:
+            live = self._find(rid)
+            if live is None:
                 raise ValueError("no routine with that id")
+            r = dict(live)      # a copy: a change that is refused must change nothing
             if "trigger" in fields and fields["trigger"]:
                 r["trigger"] = self._check_trigger(fields.pop("trigger"))
                 r["next_ts"] = 0.0
@@ -235,8 +236,9 @@ class RoutineEngine:
                 if nxt is None:
                     raise ValueError("that time has already passed")
                 r["next_ts"] = nxt.timestamp()
+            live.update(r)
             self._save()
-            out = dict(r)
+            out = dict(live)
         self._wake.set()
         return out
 
