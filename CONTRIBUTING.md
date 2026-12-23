@@ -21,8 +21,7 @@ All contributors are expected to:
 Before contributing, make sure you have:
 
 - Git installed.
-- Node.js and npm installed.
-- Rust and Cargo installed (for Tauri components).
+- Python 3.11 or newer installed.
 - A code editor such as VS Code.
 - Basic knowledge of the technologies used in the project.
 
