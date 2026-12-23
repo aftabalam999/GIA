@@ -1,25 +1,9 @@
 #youtube_video.py
-import json
 import re
-import sys
-import time
 import subprocess
-import shutil
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import quote_plus
-
-try:
-    import pyautogui
-    _PYAUTOGUI = True
-except ImportError:
-    _PYAUTOGUI = False
-
-try:
-    import numpy as np
-    _NUMPY = True
-except ImportError:
-    _NUMPY = False
 
 try:
     import requests
@@ -33,17 +17,9 @@ try:
 except ImportError:
     _TRANSCRIPT_OK = False
 
-from config import get_os, is_windows, is_mac, is_linux
+from config import is_windows, is_mac
+from core import outcome
 
-
-def _get_base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
-
-
-BASE_DIR        = _get_base_dir()
-API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 
 HEADERS = {
     "User-Agent": (
@@ -57,21 +33,11 @@ HEADERS = {
 _YT_VIDEO_FILTER = "EgIQAQ%3D%3D"
 
 
-def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+def _open_and_check(url: str) -> str:
+    """Open it in the user's browser and say what the browser then shows."""
+    from actions.browser_control import browser_control
+    return browser_control({"action": "go_to", "url": url})
 
-
-def _open_url(url: str) -> None:
-    try:
-        if is_mac():
-            subprocess.Popen(["open", url])
-        elif is_linux():
-            subprocess.Popen(["xdg-open", url])
-        else:
-            subprocess.Popen(["cmd", "/c", "start", "", url], shell=False)
-    except Exception as e:
-        print(f"[YouTube] ⚠️ open_url failed: {e}")
 
 def _scrape_first_video_url(query: str) -> str | None:
 
@@ -116,50 +82,43 @@ def _is_valid_youtube_url(url: str) -> bool:
     return bool(re.search(r"(youtube\.com|youtu\.be)", url or ""))
 
 
-def _ask_for_url(prompt_text: str = "YouTube video URL:") -> str | None:
-    try:
-        import tkinter as tk
-        from tkinter import simpledialog
+def _which_video(parameters: dict) -> tuple[str, str]:
+    """(url, "") for the video meant, or ("", what to answer instead).
 
-        root = tk._default_root
-        if root is None:
-            root = tk.Tk()
-            root.withdraw()
-
-        url = simpledialog.askstring("J.A.R.V.I.S", prompt_text, parent=root)
-        return url.strip() if url else None
-    except Exception as e:
-        print(f"[YouTube] ⚠️ URL dialog failed: {e}")
-        return None
+    The address given, else a search for the words given, else the video open in
+    the user's browser. It used to put up a Tk dialog from this worker thread
+    asking for an address, which on a Mac ends the whole app."""
+    url = str(parameters.get("url") or "").strip()
+    if not url:
+        query = str(parameters.get("query") or "").strip()
+        if query:
+            url = _scrape_first_video_url(query) or ""
+            if not url:
+                return "", outcome.failed("youtube_video", "YouTube gave no video for that search",
+                                          query=query)
+        else:
+            from actions.browser_control import front_page_url
+            url = front_page_url()
+    if not (_is_valid_youtube_url(url) and _extract_video_id(url)):
+        return "", outcome.ask("youtube_video", "which video? Its address, or what to search for",
+                               given=url)
+    return url, ""
 
 
 def _get_transcript(video_id: str) -> str | None:
     if not _TRANSCRIPT_OK:
         return None
     try:
-        transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
-        transcript      = None
+        transcript_list = list(YouTubeTranscriptApi().list(video_id))
+        # The automatic captions are in the language that is spoken; a list of
+        # manual ones starts with whatever sorts first, often a translation.
+        spoken = next((t.language_code.split("-")[0] for t in transcript_list if t.is_generated), "en")
+        transcript_list.sort(key=lambda t: (t.language_code.split("-")[0] != spoken, t.is_generated))
 
-        lang_priority = ["en", "tr", "de", "fr", "es", "it", "pt", "ru", "ja", "ko", "ar", "zh"]
-
-        try:
-            transcript = transcript_list.find_manually_created_transcript(lang_priority)
-        except Exception:
-            pass
-
-        if transcript is None:
-            try:
-                transcript = transcript_list.find_generated_transcript(lang_priority)
-            except Exception:
-                for t in transcript_list:
-                    transcript = t
-                    break
-
-        if transcript is None:
+        if not transcript_list:
             return None
-
-        fetched = transcript.fetch()
-        return " ".join(entry["text"] for entry in fetched)
+        fetched = transcript_list[0].fetch()
+        return " ".join(piece.text for piece in fetched)
 
     except Exception as e:
         print(f"[YouTube] ⚠️ Transcript fetch failed: {e}")
@@ -183,7 +142,7 @@ def _summarize_with_gemini(transcript: str, video_url: str) -> str:
                 "You are GIA, an AI assistant. "
                 "Summarize YouTube video transcripts clearly and concisely. "
                 "Structure: 1-sentence overview, then 3-5 key points. "
-                "Be direct. Address the user as 'sir'. "
+                "Be direct. "
                 "Match the language of the transcript."
             )
         )
@@ -255,32 +214,6 @@ def _scrape_video_info(video_id: str) -> dict:
         return {}
 
 
-def _scrape_trending(region: str = "TR", max_results: int = 8) -> list[dict]:
-    if not _REQUESTS_OK:
-        return []
-    url = f"https://www.youtube.com/feed/trending?gl={region.upper()}"
-    try:
-        r    = requests.get(url, headers=HEADERS, timeout=12)
-        html = r.text
-
-        titles   = re.findall(r'"title":\{"runs":\[\{"text":"([^"]+)"\}\]', html)
-        channels = re.findall(r'"ownerText":\{"runs":\[\{"text":"([^"]+)"', html)
-
-        results, seen = [], set()
-        for i, title in enumerate(titles):
-            if title in seen or len(title) < 5:
-                continue
-            seen.add(title)
-            channel = channels[i] if i < len(channels) else "Unknown"
-            results.append({"rank": len(results) + 1, "title": title, "channel": channel})
-            if len(results) >= max_results:
-                break
-
-        return results
-    except Exception as e:
-        print(f"[YouTube] ⚠️ Trending scrape failed: {e}")
-        return []
-
 def _handle_play(parameters: dict, player) -> str:
     query = parameters.get("query", "").strip()
     if not query:
@@ -295,8 +228,7 @@ def _handle_play(parameters: dict, player) -> str:
 
     if video_url:
         print(f"[YouTube] ▶️ Opening: {video_url}")
-        _open_url(video_url)
-        return f"Playing: {query}"
+        return _open_and_check(video_url)
 
     print(f"[YouTube] ⚠️ Scrape failed, opening filtered search page")
     fallback_url = (
@@ -304,23 +236,18 @@ def _handle_play(parameters: dict, player) -> str:
         f"?search_query={quote_plus(query)}"
         f"&sp={_YT_VIDEO_FILTER}"
     )
-    _open_url(fallback_url)
-    return f"Opened YouTube search for: {query} (manual selection required)"
+    return ("No single video was found, so the YouTube search page was opened instead - nothing "
+            "is playing. " + _open_and_check(fallback_url))
 
 
 def _handle_summarize(parameters: dict, player, speak) -> str:
     if not _TRANSCRIPT_OK:
         return "youtube-transcript-api is not installed. Run: pip install youtube-transcript-api"
 
-    url = _ask_for_url("Please paste the YouTube video URL:")
+    url, answer = _which_video(parameters)
     if not url:
-        return "No URL provided, sir. Summary cancelled."
-    if not _is_valid_youtube_url(url):
-        return "That doesn't appear to be a valid YouTube URL, sir."
-
+        return answer
     video_id = _extract_video_id(url)
-    if not video_id:
-        return "Could not extract video ID from that URL, sir."
 
     if player:
         player.write_log(f"[YouTube] Summarizing: {url}")
@@ -329,7 +256,8 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
 
     transcript = _get_transcript(video_id)
     if not transcript:
-        return "I couldn't retrieve a transcript for that video, sir."
+        return outcome.failed("youtube_video", "this video has no captions that can be read, so "
+                              "there is nothing to summarise from", url=url)
 
     if speak:
         speak("Transcript retrieved. Generating summary now.")
@@ -350,15 +278,10 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
 
 
 def _handle_get_info(parameters: dict, player, speak) -> str:
-    url = parameters.get("url", "").strip()
+    url, answer = _which_video(parameters)
     if not url:
-        url = _ask_for_url("Please paste the YouTube video URL:")
-    if not url or not _is_valid_youtube_url(url):
-        return "Please provide a valid YouTube URL, sir."
-
+        return answer
     video_id = _extract_video_id(url)
-    if not video_id:
-        return "Could not extract video ID, sir."
 
     if player:
         player.write_log(f"[YouTube] Getting info: {url}")
@@ -380,34 +303,10 @@ def _handle_get_info(parameters: dict, player, speak) -> str:
     return result
 
 
-def _handle_trending(parameters: dict, player, speak) -> str:
-    region = parameters.get("region", "TR").upper()
-
-    if player:
-        player.write_log(f"[YouTube] Trending: {region}")
-
-    trending = _scrape_trending(region=region, max_results=8)
-    if not trending:
-        return f"Could not fetch trending videos for region {region}, sir."
-
-    lines  = [f"Top trending videos in {region}:"]
-    lines += [f"{v['rank']}. {v['title']} — {v['channel']}" for v in trending]
-    result = "\n".join(lines)
-
-    if speak:
-        top3   = trending[:3]
-        spoken = "Here are the top trending videos, sir. " + ". ".join(
-            f"Number {v['rank']}: {v['title']} by {v['channel']}" for v in top3
-        )
-        speak(spoken)
-
-    return result
-
 _ACTION_MAP = {
     "play":      _handle_play,
     "summarize": _handle_summarize,
     "get_info":  _handle_get_info,
-    "trending":  _handle_trending,
 }
 
 
@@ -429,44 +328,40 @@ def youtube_video(
     if handler is None:
         return (
             f"Unknown YouTube action: '{action}'. "
-            "Available: play, summarize, get_info, trending."
+            "Available: play, summarize, get_info."
         )
 
     try:
         if action == "play":
-            return handler(params, player) or "Done."
-        return handler(params, player, speak) or "Done."
+            return handler(params, player)
+        return handler(params, player, speak)
     except Exception as e:
         print(f"[YouTube] ❌ Error in {action}: {e}")
-        return f"YouTube {action} failed, sir: {e}"
+        return outcome.failed("youtube_video", f"{action}: {e}")
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "youtube_video",
-    "description": "Controls YouTube. Use for: playing videos, summarizing a video's content, getting video info, or showing trending videos.",
+    "description": "Controls YouTube. Use for: playing videos, summarizing a video's content, or getting video info.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "play | summarize | get_info | trending (default: play)"
+                "description": "play | summarize | get_info (default: play)"
             },
             "query": {
                 "type": "STRING",
-                "description": "Search query for play action"
+                "description": "What to search YouTube for"
             },
             "save": {
                 "type": "BOOLEAN",
                 "description": "Save summary to Notepad (summarize only)"
             },
-            "region": {
-                "type": "STRING",
-                "description": "Country code for trending e.g. TR, US"
-            },
             "url": {
                 "type": "STRING",
-                "description": "Video URL for get_info action"
+                "description": "The video's address. Leave url and query out for the video open in the browser"
             }
         },
         "required": []

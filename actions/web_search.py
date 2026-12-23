@@ -73,11 +73,6 @@ BASE_DIR        = _get_base_dir()
 API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 
 
-def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
-
-
 def _gemini_search(query: str) -> str:
     if not _gemini_available():
         raise _QuotaCooldown("Gemini grounding is in quota cooldown")
@@ -140,6 +135,10 @@ def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
                 })
     except Exception as e:
         print(f"[WebSearch] ⚠️ DDG text() failed: {e}")
+        # ddgs raises for "nothing found" too. Anything else is a search that did
+        # not work, and "No results found" would be a claim about the web.
+        if not results and "no results" not in str(e).lower():
+            raise RuntimeError(f"the search service did not answer ({str(e)[:120]})") from e
     return results
 
 
@@ -182,19 +181,25 @@ def _ddg_images(query: str, max_results: int = 12) -> list[dict]:
 
 # ── Results as data, for plugins ──────────────────────────────────────────────
 # Stable names and shapes for web_search, so a plugin written for
-# both (Build guide, Shopping assistant, the Holo Desk's news) gets rows here
+# both gets rows here
 # too: [{title, snippet, url, source}]. From DuckDuckGo; `region` / `language`
 # are accepted and not needed by it.
 
 def search_results(query: str, max_results: int = 6, region: str = "") -> list[dict]:
     """[{title, snippet, url, source}] for a web search."""
-    return _ddg_search(query, max_results=max_results)
+    try:
+        return _ddg_search(query, max_results=max_results)
+    except RuntimeError:
+        return []
 
 
 def news_results(query: str, max_results: int = 8, region: str = "", language: str = "") -> list[dict]:
     """[{title, snippet, url, source}] of news articles (a web search when
     there is no news for it)."""
-    return _ddg_news(query, max_results=max_results)
+    try:
+        return _ddg_news(query, max_results=max_results)
+    except RuntimeError:
+        return []
 
 
 def image_results(query: str, max_results: int = 12) -> list[dict]:
@@ -308,7 +313,14 @@ def _news(query: str) -> str:
     def _ddg_attempt() -> str:
         return _format_news(ddg_query, _ddg_news(ddg_query, max_results=8))
 
-    text = _run_bounded(_ddg_attempt, timeout=5.0, label="DDG news")
+    answered = []
+
+    def _ddg_attempt_noted() -> str:
+        text = _ddg_attempt()
+        answered.append(True)
+        return text
+
+    text = _run_bounded(_ddg_attempt_noted, timeout=5.0, label="DDG news")
     if text and len(text) > 60 and not text.startswith("No news found"):
         return text
 
@@ -318,6 +330,8 @@ def _news(query: str) -> str:
     if text and len(text) > 60:
         return text
 
+    if not answered:
+        raise RuntimeError("no news service answered")
     return f"No news found for: {query}"
 
 
@@ -360,15 +374,20 @@ def _compare(items: list[str], aspect: str) -> str:
         _log_gemini_failure("Gemini compare", e)
 
     all_results: dict[str, list] = {}
+    problem = None
     for item in items:
         try:
             all_results[item] = _ddg_search(f"{item} {aspect}", max_results=3)
-        except Exception:
-            all_results[item] = []
+        except Exception as e:
+            all_results[item], problem = [], e
+    if problem and not any(all_results.values()):
+        raise problem
 
     lines = [f"Comparison — {aspect.upper()}", "─" * 40]
     for item in items:
         lines.append(f"\n▸ {item}")
+        if not all_results.get(item):
+            lines.append("  (nothing found)")
         for r in all_results.get(item, [])[:2]:
             if r.get("snippet"):
                 lines.append(f"  • {r['snippet']}")

@@ -560,7 +560,7 @@ TOOL_DECLARATIONS.append(taskplan.DECLARATION)
 # worked". `_LOOK_IF_SAID` answer in plain words ("Pressed: enter"), which says
 # what was sent and nothing about what happened.
 _LOOK_TOOLS = {"open_app", "browser_control", "computer_control", "computer_settings",
-               "window_control", "desktop_control", "send_message", "youtube_video",
+               "window_control", "desktop_control", "send_message", "youtube_video", "flight_finder",
                "video_player", "game_updater"}
 _LOOK_IF_SAID = {"computer_control", "youtube_video", "desktop_control"}
 # They act on whatever window is in front, so they must not run in the same breath
@@ -651,6 +651,7 @@ class GiaLive:
         self._ledger               = TaskLedger()    # the plan behind this request and its evidence
         self._tools_running        = 0       # a tool is working: the stall clock waits for it
         self._interrupted          = False   # True while draining audio after user interrupt
+        self._replying             = False   # a reply has begun and its turn is not complete
         # Which engine is holding the conversation, and what it can do.
         # None means Gemini Live — the default and, unless somebody has gone to
         # the providers settings and chosen otherwise, always the case. Every
@@ -1288,6 +1289,7 @@ class GiaLive:
 
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:
+            self.ui.write_log("SYS: Not connected yet, so that was not sent. Try again in a moment.")
             return
         # Respect wake-word sleep: a typed command must not be answered while
         # asleep either (the sleep gate is not just for the mic). Wake first with
@@ -1396,7 +1398,9 @@ class GiaLive:
 
     def interrupt(self) -> None:
         """Stop GIA mid-speech: drain queued audio and open mic immediately."""
-        self._interrupted = True
+        # Only a reply that is still arriving has a rest to throw away. Set with
+        # nothing on its way, this silenced the NEXT answer from start to end.
+        self._interrupted = self._replying
         q = self.audio_in_queue
         if q:
             drained = 0
@@ -2243,6 +2247,9 @@ class GiaLive:
                                 print("[GIA] 🔗 Session resumption armed")
                             self._resume_handle = _sru.new_handle
 
+                    if response.data or response.tool_call:
+                        self._replying = True
+
                     if response.data:
                         if self._interrupted:
                             pass  # discard: interrupted
@@ -2283,6 +2290,7 @@ class GiaLive:
                                 self._last_user_speech = time.monotonic()
 
                         if sc.turn_complete:
+                            self._replying = False
                             if self._turn_done_event:
                                 self._turn_done_event.set()
 
@@ -3361,7 +3369,28 @@ def _exit_process(code: int = 0) -> None:
     _os._exit(code)
 
 
+def _survive_window_errors() -> None:
+    """Keep the app open when a handler in the window fails.
+
+    PyQt ends the whole process on an exception it finds nobody handling. With a
+    hook in place the error is printed instead. Ctrl+C in the terminal arrives
+    the same way and still means: close."""
+    def hook(kind, value, trace):
+        if issubclass(kind, KeyboardInterrupt):
+            print("\n[GIA] Ctrl+C - closing.")
+            from PyQt6.QtWidgets import QApplication
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+            return
+        import traceback
+        print("[GIA] ⚠️  Error in the window (GIA goes on):")
+        traceback.print_exception(kind, value, trace)
+    sys.excepthook = hook
+
+
 def main():
+    _survive_window_errors()
     ui = GiaUI("face.png")
     holder: dict = {}
 

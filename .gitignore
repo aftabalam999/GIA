@@ -84,6 +84,9 @@ config/api_keys.json
 config/api_keys.json.*
 config/certs/
 config/project_briefs/
+# A memory file that could not be read, kept aside
+memory/*.unreadable-*.json
+memory/.*.tmp
 
 # --- Compilation & Distribution Artifacts ---
 dist/
@@ -125,3 +128,5 @@ Desktop.ini
 .Spotlight-V100
 .Trashes
 .freebuff/
+# Weather cache and the optional cloud copy's state
+cloud_state/

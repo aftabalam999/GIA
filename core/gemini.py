@@ -422,7 +422,35 @@ class _Reply:
 
 def _live_model() -> str:
     """Whatever main.py is running, so upgrading the assistant upgrades this."""
-    return getattr(sys.modules.get("main"), "LIVE_MODEL", None) or _LIVE_FALLBACK
+    # Started as a program, main.py is registered as "__main__", not "main".
+    for name in ("__main__", "main"):
+        model = getattr(sys.modules.get(name), "LIVE_MODEL", None)
+        if model:
+            return model
+    return _LIVE_FALLBACK
+
+
+def _as_parts(contents):
+    """`contents` with every picture and file as the SDK's own Part.
+
+    Call sites also pass a PIL image, or the older library's {"mime_type",
+    "data"}. The Live and provider rungs did not know those and dropped them, so
+    the model answered a question about a picture it had never been sent - and
+    made one up. The REST rungs refused the dict outright."""
+    if not isinstance(contents, (list, tuple)):
+        return contents
+    from google.genai import types as gtypes
+    out = []
+    for item in contents:
+        if isinstance(item, dict) and isinstance(item.get("data"), bytes) and item.get("mime_type"):
+            item = gtypes.Part.from_bytes(data=item["data"], mime_type=item["mime_type"])
+        elif hasattr(item, "save") and hasattr(item, "getbbox"):        # a PIL image
+            import io
+            buf = io.BytesIO()
+            (item if item.mode in ("RGB", "L", "RGBA") else item.convert("RGBA")).save(buf, format="PNG")
+            item = gtypes.Part.from_bytes(data=buf.getvalue(), mime_type="image/png")
+        out.append(item)
+    return out
 
 
 def _to_live_parts(contents) -> list:
@@ -451,6 +479,8 @@ def _to_live_parts(contents) -> list:
             continue
         if isinstance(item, dict):
             parts.append(item)
+            continue
+        raise TypeError(f"cannot send a {type(item).__name__} to the model")
     return parts
 
 
@@ -584,13 +614,18 @@ def _live_call(contents, config, timeout_ms: int, key: str):
                 _live_turn(parts, str(system), key, max(10.0, timeout_ms / 1000.0)))
         except BaseException as e:                     # noqa: BLE001
             box["error"] = e
+        finally:
+            # Here, not after the join below: a turn that outlives the wait still
+            # has its session open, and still counts.
+            _LIVE_SLOTS.release()
 
+    th = threading.Thread(target=runner, daemon=True, name="gemini-live-oneshot")
     try:
-        th = threading.Thread(target=runner, daemon=True, name="gemini-live-oneshot")
         th.start()
-        th.join(timeout=max(15.0, timeout_ms / 1000.0 + 20.0))
-    finally:
+    except RuntimeError:                               # no thread, no session
         _LIVE_SLOTS.release()
+        raise
+    th.join(timeout=max(15.0, timeout_ms / 1000.0 + 20.0))
     if "error" in box:
         raise box["error"]
     text = box.get("text")
@@ -767,6 +802,8 @@ def call(contents, tier: str = FAST, config=None,
             print("[Gemini] no Gemini API key is configured")
             return None
         ladder = rungs
+
+    contents = _as_parts(contents)
 
     # A recording can only be read by the REST models. Dropping the two rungs
     # that cannot take one is not a fallback — it is declining to make a request

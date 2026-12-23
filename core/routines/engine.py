@@ -356,6 +356,14 @@ class RoutineEngine:
         if now < nxt:
             return
         late = now - nxt
+        if r["kind"] == "say" and r["trigger"]["rule"]["type"] == "once" and late > self.grace(r):
+            # A reminder whose moment passed while the assistant was off or busy.
+            # It used to be deleted unsaid; late is better than never.
+            if ready:
+                due = self.local_dt(nxt).strftime("%A %d %B, %H:%M")
+                self._fire({**r, "text": f"This reminder was due on {due} but could not be said then: {r['text']}"})
+                self._advance(r["id"], dt)
+            return
         if r["quiet"] and self.in_quiet(dt):
             self._advance(r["id"], dt, note="held back by quiet hours")
             return

@@ -58,19 +58,11 @@ cryptography>=42,<50
 python-multipart>=0.0.9,<1
 qrcode[pil]>=7,<9
 
-# ── Plugin extras ─────────────────────────────────────────────────────────────
-# Plugins are downloaded one file at a time from the community, so their
-# dependencies are installed UP FRONT: dropping a .py into plugins/ should make
-# it work on the next launch, not send you back to pip. Every one of these is
-# imported inside a try/except at the point of use, so an uninstalled extra
-# disables exactly one plugin and never touches the rest of the app.
-google-api-python-client     # gmail_control, calendar_control — OAuth
-google-auth-oauthlib         # gmail_control, calendar_control — OAuth
-tinytuya                     # home_assistant — Tuya / Smart Life bulbs
-paho-mqtt                    # printer_control — MQTT printers
-openpyxl                     # excel_writer — spreadsheet output
-youtube-transcript-api       # youtube_video — transcript fetch for summaries
-pygetwindow                  # game_updater, chat_takeover — window geometry
+# ── Spreadsheets, YouTube, windows ───────────────────────────────────────────
+pandas>=2,<4                 # file_processor — CSV and Excel files
+openpyxl                     # file_processor — reads and writes .xlsx
+youtube-transcript-api>=1,<2 # youtube_video — transcript fetch for summaries
+pygetwindow                  # game_updater — window geometry
 
 # ── Windows-only (pip skips these automatically on macOS / Linux) ─────────────
 comtypes;   sys_platform == "win32"
@@ -78,7 +70,7 @@ pycaw;      sys_platform == "win32"
 win10toast; sys_platform == "win32"
 pywin32;    sys_platform == "win32"
 wmi;        sys_platform == "win32"
-# pywinauto drives the Windows accessibility tree. Three plugins read it:
+# pywinauto drives the Windows accessibility tree. Used by
 # screen_agent (to aim without a model call), the WhatsApp pair, and
 # game_updater (Steam's install dialog).
 pywinauto;  sys_platform == "win32"
@@ -98,10 +90,8 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 # Left out on purpose — together they are several hundred megabytes, which is a
 # lot to download for a fresh clone that may never use them.
 #
-#   pip install pandas       # file_processor: spreadsheet/CSV analysis
-#   pip install pydub        # file_processor: audio metadata and conversion
-#                            #   (also needs ffmpeg on PATH for most formats)
-#   pip install mediapipe    # pushup_counter: elbow-angle rep detection
+#   ffmpeg (a program, not a Python package) — file_processor needs it on PATH
+#   for audio and video files:  brew install ffmpeg
 
 # ── Optional: running the assistant on your own models ───────────────────────
 # ⚙ → ENGINE & PROVIDERS lets you replace Gemini Live with your own speech
@@ -139,16 +129,9 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 # tools (pactl / brightnessctl / osascript / systemd), so no extra Python
 # packages are needed there — nothing Windows-specific is ever pulled in.
 
-# ── Plugin extras ─────────────────────────────────────────────────────────────
-# Small packages some plugins use
-# and installed with everything else. (A plugin that needs something more says
-# exactly what to install when it cannot load - core/plugin_loader.)
-sgp4              # Planet Watch: satellite and ISS positions
-babel>=2.14,<3    # Planet Watch: country and language names in the user's language (CLDR)
-av>=12            # Video summarizer: reads the sound of a video file
-#
-# Not installed by default (about 50 MB): the Push-up counter's body tracking.
-#   pip install mediapipe
+# ── Small extras ──────────────────────────────────────────────────────────────
+babel>=2.14,<3    # country and language names in the user's language (core/i18n)
+av>=12            # providers/tts_elevenlabs: decodes the voice it sends back
 
 # ── macOS: windows, clicking by name, and reading text on the screen ──────────
 pyobjc-framework-Cocoa; sys_platform == "darwin"

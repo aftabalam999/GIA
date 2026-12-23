@@ -3,6 +3,8 @@ import sys
 import hashlib
 import json
 import re
+import os
+import shlex
 import shutil
 import threading
 import time
@@ -113,13 +115,11 @@ def _classify_error(output: str) -> str:
 
 
 def _has_error(output: str, run_command: str) -> bool:
-    
-    low = output.lower()
-
-    if "timed out" in low:
+    if output.startswith(STILL_RUNNING):
         return False
-
-    if not output.strip():
+    if output.startswith((EXIT_FAILED, "Command not found:", "Run error:")):
+        return True
+    if output.startswith("Ran with no output."):
         return False
 
     error_type = _classify_error(output)
@@ -318,11 +318,15 @@ def _open_vscode(project_dir: Path) -> bool:
             continue
     return False
 
+EXIT_FAILED = "The program ended with exit code"
+STILL_RUNNING = "It was still running"
+
+
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
     print(f"[DevAgent] 🚀 Running: {run_command}")
     try:
-        parts = run_command.split()
-        if parts[0].lower() == "python":
+        parts = shlex.split(run_command, posix=os.name != "nt")
+        if parts[0].lower() in ("python", "python3"):
             parts[0] = sys.executable
 
         result = subprocess.run(
@@ -337,6 +341,10 @@ def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
         stderr = result.stderr.strip()
 
         combined_parts = []
+        if result.returncode != 0:
+            # Judged by its words alone, a crash that printed none of the usual
+            # ones was reported to the user as a working project.
+            combined_parts.append(f"{EXIT_FAILED} {result.returncode}.")
         if stdout:
             combined_parts.append(f"STDOUT:\n{stdout}")
         if stderr:
@@ -345,7 +353,7 @@ def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
         return "\n\n".join(combined_parts) if combined_parts else "Ran with no output."
 
     except subprocess.TimeoutExpired:
-        return f"Timed out after {timeout}s — long-running app (server/GUI) is likely working."
+        return f"{STILL_RUNNING} after {timeout}s and was stopped."
     except FileNotFoundError as e:
         return f"Command not found: {e}"
     except Exception as e:
@@ -574,9 +582,16 @@ def _build_project(
         last_output = _run_project(run_command, project_dir, timeout)
         log(f"Output preview: {last_output[:150]}")
 
+        if last_output.startswith(STILL_RUNNING):
+            msg = (f"Project '{proj_name}' is written and it started, but it was still running "
+                   f"after {timeout} seconds (normal for a server or a window), so whether it works "
+                   f"fully is not confirmed. Saved to: {project_dir}")
+            if speak: speak(msg)
+            return msg
+
         if not _has_error(last_output, run_command):
             msg = (
-                f"Project '{proj_name}' is working, sir. "
+                f"Project '{proj_name}' ran without an error. "
                 f"Built in {attempt} attempt{'s' if attempt > 1 else ''}. "
                 f"Saved to: {project_dir}"
             )

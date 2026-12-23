@@ -3,6 +3,7 @@ import sys
 import json
 import re
 import os
+import shlex
 import shutil
 import time
 from datetime import datetime
@@ -167,9 +168,10 @@ def _preview(code: str, lines: int = 10) -> str:
 
 
 def _has_error(output: str) -> bool:
-    error_signals = ["error", "exception", "traceback", "syntaxerror",
-                     "nameerror", "typeerror", "stderr", "failed", "crash"]
-    return any(s in output.lower() for s in error_signals)
+    """From how the program ended, which _run_file puts first. Looking for words
+    like "error" in what it printed called a crash without them "working", and a
+    working program that prints "0 errors" broken."""
+    return not output.startswith(RAN_OK)
 
 
 def _take_screenshot() -> Path | None:
@@ -183,11 +185,6 @@ def _take_screenshot() -> Path | None:
     except Exception as e:
         print(f"[Code] ⚠️ Screenshot failed: {e}")
         return None
-
-
-def _image_to_base64(path: Path) -> str:
-    import base64
-    return base64.b64encode(path.read_bytes()).decode("utf-8")
 
 
 _VALID_INTENTS = {"write", "edit", "explain", "run", "build", "screen_debug", "optimize"}
@@ -258,8 +255,14 @@ Code:"""
 
     response = model.generate_content(prompt)
     code     = _clean_code(response.text)
+    if not code.strip():
+        raise RuntimeError("the model sent back no code")
     path     = _resolve_save_path(output_path, lang)
-    _save_file(path, code)
+    if path.exists():                   # new code never replaces somebody's file
+        path = _sibling(path, "new")
+    status   = _save_file(path, code)
+    if not status.startswith("Saved"):
+        raise RuntimeError(status)
     return code, path
 
 
@@ -283,7 +286,10 @@ Fixed code:"""
     return _clean_code(response.text)
 
 
-def _run_file(path: Path, args: list, timeout: int) -> str:
+RAN_OK = "Finished without an error (exit code 0)."
+
+
+def _run_file(path: Path, args, timeout: int) -> str:
     interpreters = {
         ".py":  [sys.executable],
         ".js":  ["node"],
@@ -298,21 +304,27 @@ def _run_file(path: Path, args: list, timeout: int) -> str:
         return f"No interpreter for {path.suffix}."
 
     try:
+        # The model sends the arguments as one string, as the tool declares them.
+        args = shlex.split(args) if isinstance(args, str) else [str(a) for a in (args or [])]
         result = subprocess.run(
-            interp + [str(path)] + (args or []),
+            interp + [str(path)] + args,
             capture_output=True, text=True,
             encoding="utf-8", errors="replace",
             timeout=timeout, cwd=str(path.parent)
         )
         output = result.stdout.strip()
         error  = result.stderr.strip()
-        parts  = []
+        parts  = [RAN_OK if result.returncode == 0 else
+                  f"The program FAILED with exit code {result.returncode}."]
         if output: parts.append(f"Output:\n{output}")
         if error:  parts.append(f"Stderr:\n{error}")
-        return "\n\n".join(parts) if parts else "Executed with no output."
+        if len(parts) == 1:
+            parts.append("It printed nothing.")
+        return "\n\n".join(parts)
 
     except subprocess.TimeoutExpired:
-        return f"Timed out after {timeout}s."
+        return (f"Still running after {timeout}s, so it was stopped. That is normal for a server, a "
+                f"game or a window; otherwise it may be stuck.")
     except FileNotFoundError:
         return f"Interpreter not found: {interp[0]}."
     except Exception as e:
@@ -344,11 +356,16 @@ def _build(description, language, output_path, args, timeout, speak=None, player
 
         last_output = _run_file(path, args, timeout)
 
+        if last_output.startswith("Still running"):
+            msg = (f"The code is written and it started, but it was still running after {timeout} "
+                   f"seconds, so whether it works fully is not confirmed. Saved to {path}.")
+            if speak: speak(msg)
+            return msg
+
         if not _has_error(last_output):
             msg = (
-                f"Build complete, sir. "
-                f"The code is working after {attempt} attempt{'s' if attempt > 1 else ''}. "
-                f"Saved to {path}."
+                f"Build complete. The program ran to the end without an error"
+                f"{f' after {attempt} attempts' if attempt > 1 else ''}. Saved to {path}."
             )
             if speak: speak(msg)
             return f"{msg}\n\nOutput:\n{last_output}"
@@ -358,8 +375,15 @@ def _build(description, language, output_path, args, timeout, speak=None, player
             player.write_log(f"[Code] Fixing (attempt {attempt})...")
 
         try:
-            code = _fix_code(code, last_output, description)
-            _save_file(path, code)
+            if attempt == MAX_BUILD_ATTEMPTS:
+                break                   # a fix nobody would run is not a fix
+            fixed = _fix_code(code, last_output, description)
+            if not fixed.strip():
+                raise RuntimeError("the model sent back no code")
+            code   = fixed
+            status = _save_file(path, code)
+            if not status.startswith("Saved"):
+                raise RuntimeError(status)
         except Exception as e:
             msg = f"Could not fix code on attempt {attempt}: {e}"
             if speak: speak(msg)
@@ -559,7 +583,6 @@ def _screen_debug_action(description, file_path, player, speak=None) -> str:
         from google.genai import types
 
         image_bytes  = screenshot_path.read_bytes()
-        image_base64 = _image_to_base64(screenshot_path)
 
         user_question = description or "What error or problem do you see on the screen? How can it be fixed?"
 
@@ -693,7 +716,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "write | edit | explain | run | build | auto (default: auto)"
+                "description": "write | edit | explain | run | build | optimize | screen_debug | auto (default: auto)"
             },
             "description": {
                 "type": "STRING",
