@@ -12,7 +12,7 @@ import re
 import threading
 import time
 import webbrowser
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote_plus
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -511,7 +511,7 @@ def _native_outcome(name: str, url: str) -> str:
 # "YouTube is open (youtube.com)" or "it shows a 'site can't be reached' page".
 # Firefox has no such dictionary; it stays unverified.
 _MAC_SCRIPTABLE = {"chrome", "edge", "brave", "vivaldi", "opera", "operagx", "safari"}
-_PAGE_TIMEOUT = 15.0
+_PAGE_TIMEOUT = 9.0
 # Titles browsers and servers give an ERROR page - matched at the START of the
 # title only. A substring test flagged a search for "error 404 fix" as an
 # error page, because the results page is titled with the query.
@@ -562,7 +562,7 @@ end tell'''
     for line in (r.stdout or "").splitlines():
         p = line.split("\t")
         if len(p) >= 5 and p[2]:
-            out.append((p[0], p[1], p[2], "\t".join(p[3:-1]), p[-1].strip().lower() == "true"))
+            out.append((p[0], int(p[1]) if p[1].isdigit() else 0, p[2], "\t".join(p[3:-1]), p[-1].strip().lower() == "true"))
     return out or "the browser has no window open"
 
 
@@ -754,7 +754,8 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
                 cmd = ["open", "-a", app] + ([url] if url else [])
                 try:
                     before = _mac_tab_before(name) if url else None
-                    subprocess.run(cmd, check=True, timeout=10)
+                    if not (url and before and _mac_open_in_front(name, url)):
+                        subprocess.run(cmd, check=True, timeout=10)
                     return (_mac_verify_page(name, url, before)
                             or _native_outcome(name, url))
                 except Exception as e:
@@ -790,7 +791,8 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
         elif _OS == "Darwin":
             default = _detect_default_browser()
             before = _mac_tab_before(default)
-            subprocess.run(["open", url], check=True, timeout=10)
+            if not (before and _mac_open_in_front(default, url)):
+                subprocess.run(["open", url], check=True, timeout=10)
             checked = _mac_verify_page(default, url, before)
             if checked:
                 return checked
@@ -849,6 +851,9 @@ class _BrowserSession:
         # profile had to be used instead. The difference is every sign-in they
         # have, so it is reported rather than only printed.
         self.profile_kind: str = ""
+        # The user closed that window. The session cannot be used again; it used
+        # to be kept, and every page after that failed until GIA was restarted.
+        self.dead: bool = False
 
     def start(self):
         if self._thread and self._thread.is_alive():
@@ -904,6 +909,7 @@ class _BrowserSession:
         Instead of opening a new blank tab (about:blank), it adopts that tab —
         so the user never sees an extra blank tab.
         """
+        self._context.on("close", lambda *_: setattr(self, "dead", True))
         await asyncio.sleep(0.3)
         pages = self._context.pages
         return pages[0] if pages else await self._context.new_page()
@@ -1108,7 +1114,7 @@ class _BrowserSession:
 
     async def search(self, query: str, engine: str = "google") -> str:
         base = _SEARCH_ENGINES.get(engine.lower(), _SEARCH_ENGINES["google"])
-        return await self.go_to(base + query.replace(" ", "+"))
+        return await self.go_to(base + quote_plus(query))
 
     async def click(self, selector: str = None, text: str = None) -> str:
         page = await self._get_page()
@@ -1364,6 +1370,10 @@ class _SessionRegistry:
     def has(self, browser_name: str | None = None) -> bool:
         """Is there an active automation session for this browser (or any)?"""
         with self._lock:
+            for name in [n for n, s in self._sessions.items() if s.dead]:
+                self._sessions.pop(name)
+                if self._active_browser == name:
+                    self._active_browser = ""
             if not browser_name:
                 return bool(self._sessions)
             name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
@@ -1378,6 +1388,7 @@ class _SessionRegistry:
         return url
 
     def _get_or_create(self, browser_name: str) -> _BrowserSession:
+        self.has()                      # lets go of one that was closed
         with self._lock:
             if browser_name not in self._sessions:
                 sess = _BrowserSession(browser_name)
@@ -1472,6 +1483,179 @@ def _unknown_action(action: str) -> str:
         valid_actions=", ".join(_ACTIONS))
 
 
+_PRIVATE = {"chrome": "--incognito", "brave": "--incognito", "vivaldi": "--incognito", "edge": "--inprivate",
+            "opera": "--private", "operagx": "--private"}
+
+
+def _open_private(url: str, browser: Optional[str]) -> str:
+    """A private window. Never a normal one instead: the page would be in the
+    history the user wanted it kept out of."""
+    name = _ALIASES.get((browser or "").lower(), (browser or "").lower()) or _detect_default_browser()
+    flag = _PRIVATE.get(name)
+    url = _normalize_url(url) if url else ""
+    if not flag:
+        return outcome.failed("browser_control", f"a private window cannot be opened in {name} from here; nothing was "
+                              f"opened. Chrome, Brave, Edge and Opera can", browser=name)
+    try:
+        if _OS == "Darwin":
+            before = _mac_tab_before(name)
+            subprocess.run(["open", "-na", _MAC_APP_NAMES[name], "--args", flag, *([url] if url else [])],
+                           check=True, capture_output=True, timeout=10)
+            if url:
+                return _mac_verify_page(name, url, before) or _native_outcome(name, url)
+        else:
+            spec = _resolve_browser(name)
+            exe = (spec or {}).get("exe") or (_find_exe_windows(_WIN_EXE_HINTS.get(name, name)) if _OS == "Windows" else None)
+            if not exe:
+                return outcome.failed("browser_control", f"{name} was not found", browser=name)
+            subprocess.Popen([exe, flag, *([url] if url else [])])
+    except Exception as e:
+        return outcome.failed("browser_control", f"the private window did not open: {e}", browser=name)
+    return outcome.unverified("browser_control", "a private window was asked for and not seen yet", browser=name)
+
+
+def _mac_open_in_front(name: str, url: str) -> bool:
+    """The address in a new tab of the browser window the user has in front. Handed
+    to `open`, Chrome picks one of its windows, and "read this page" right after
+    then read another one."""
+    if name not in _MAC_SCRIPTABLE:
+        return False
+    safe = url.replace("\\", "%5C").replace('"', "%22")
+    line = (f'tell front window to set current tab to (make new tab with properties {{URL:"{safe}"}})' if name == "safari"
+            else f'tell front window to make new tab with properties {{URL:"{safe}"}}')
+    ok, said = _mac_tell(name, line)
+    if ok:
+        _mac_tell(name, "activate")
+    else:
+        print(f"[Browser] new tab in front: {said[:120]}")
+    return ok
+
+
+def _new_tab(browser: Optional[str]) -> str:
+    name = _ALIASES.get((browser or "").lower(), (browser or "").lower()) or _detect_default_browser()
+    before = _mac_windows(name) if name in _MAC_SCRIPTABLE else ""
+    if not isinstance(before, list):
+        return outcome.failed("browser_control", f"a new tab cannot be opened in {name} from here", browser=name)
+    line = ("tell front window to make new tab" if before and name != "safari" else
+            "tell front window to set current tab to (make new tab)" if before else
+            "make new document" if name == "safari" else "make new window")
+    ok, said = _mac_tell(name, line)
+    _mac_tell(name, "activate")
+    time.sleep(0.6)
+    after = _mac_windows(name)
+    if ok and isinstance(after, list) and sum(w[1] for w in after) > sum(w[1] for w in before):
+        return outcome.done("browser_control", browser=name, opened="a new tab", verified=True)
+    return outcome.failed("browser_control", said[:200] or "no new tab appeared", browser=name)
+
+
+_TAB_WORD = {"safari": "current tab"}          # the others say "active tab"
+
+
+def _mac_tell(name: str, line: str) -> tuple[bool, str]:
+    app = _MAC_APP_NAMES[name]
+    try:
+        r = subprocess.run(["osascript", "-e", f'tell application "{app}"', "-e", line, "-e", "end tell"],
+                           capture_output=True, text=True, timeout=8)
+        return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def _on_front_page(action: str, params: dict, browser: Optional[str]) -> Optional[str]:
+    """macOS: do it in the browser window the user has, or say that it cannot be
+    done there. None only for actions that are not about a page."""
+    known = {str(app).lower(): key for key, app in _MAC_APP_NAMES.items()}
+    name = _ALIASES.get((browser or "").lower(), (browser or "").lower()) or next(
+        (known[a.lower()] for a, _ in appidentity.mac_used_order() if a.lower() in known), "")
+    if action not in ("scroll", "press", "type", "smart_type", "fill_form", "get_text", "get_url", "close_tab",
+                      "back", "forward", "reload", "screenshot"):
+        return None
+    if not name or not appidentity.closable(appidentity.running(_MAC_APP_NAMES.get(name, name))):
+        return outcome.failed("browser_control", "no browser is open - open the page first", wanted=action)
+    app, tab = _MAC_APP_NAMES[name], _TAB_WORD.get(name, "active tab")
+    if action == "screenshot":
+        return outcome.failed("browser_control", "look at the page with screen_process instead", wanted=action)
+
+    windows = _mac_windows(name) if name in _MAC_SCRIPTABLE else "this browser cannot be asked"
+    front = windows[0] if isinstance(windows, list) and windows else None
+    if action == "get_url":
+        return outcome.done("browser_control", url=front[2], title=front[3], verified=True) if front else \
+            outcome.failed("browser_control", str(windows) or "it has no window", browser=name)
+    if front and (action == "close_tab" or name != "safari" and action in ("back", "forward", "reload")):
+        line = {"close_tab": f"close {tab} of front window", "back": f"go back {tab} of front window",
+                "forward": f"go forward {tab} of front window", "reload": f"reload {tab} of front window"}[action]
+        ok, said = _mac_tell(name, line)
+        if not ok:
+            return outcome.failed("browser_control", said[:200], wanted=action, browser=name)
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            time.sleep(0.4)
+            now = _mac_windows(name)
+            if not isinstance(now, list):
+                break
+            same = next((w for w in now if w[0] == front[0]), None)
+            if action == "close_tab" and (same is None or same[1] < front[1]):
+                return outcome.done("browser_control", closed=front[3][:80], tabs_left=same[1] if same else 0,
+                                    verified=True)
+            if action in ("back", "forward") and same and same[2] != front[2] and not same[4]:
+                return outcome.done("browser_control", wanted=action, url=same[2], title=same[3], verified=True)
+            if action == "reload" and same and not same[4]:
+                return outcome.done("browser_control", wanted=action, url=same[2], title=same[3], verified=True)
+        return outcome.failed("browser_control", f"there is no page to go {action} to" if action in ("back", "forward")
+                              else "the tab did not change", wanted=action, browser=name)
+
+    if action == "get_text":
+        return _read_front(app)
+    from actions.computer_control import computer_control
+    if action in ("type", "smart_type", "fill_form"):
+        fields = params.get("fields") if action == "fill_form" else {params.get("description") or "": params.get("text")}
+        said = outcome.failed("browser_control", "nothing was given to type")
+        for label, text in (fields or {}).items():
+            if label:
+                from core import smartclick
+                said = smartclick.click_named(str(label), app=app)
+                if "status=failed" in said or "status=ask" in said or "CONFIRMATION" in said:
+                    return said
+            said = computer_control({"action": "type", "text": str(text or ""), "app_name": app})
+            if "status=failed" in said:
+                return said
+        if str(params.get("press_enter", "")).lower() == "true":
+            said = computer_control({"action": "press", "key": "enter", "app_name": app})
+        return said
+    if action == "scroll":
+        down = str(params.get("direction") or "down").lower()
+        if down not in ("down", "up"):
+            return outcome.failed("browser_control", "scrolling sideways is not possible here")
+        key = "pagedown" if down == "down" else "pageup"
+        try:
+            times = max(1, min(10, round(int(params.get("amount") or 500) / 700)))
+        except (TypeError, ValueError):
+            times = 1
+        said = ""
+        for _ in range(times):
+            said = computer_control({"action": "press", "key": key, "app_name": app})
+        return said
+    keys = {"back": "command+[", "forward": "command+]", "reload": "command+r", "close_tab": "command+w"}
+    return computer_control({"action": "press", "key": keys.get(action) or str(params.get("key") or "enter"),
+                             "app_name": app})
+
+
+def _read_front(app: str) -> str:
+    """The text that can be seen in the browser's window, read on this Mac."""
+    from core import screentext, screenview, smartclick
+    matches = appidentity.closable(appidentity.running(app))
+    why = appidentity.mac_show(matches[0]) if matches else "it is not open"
+    if why:
+        return outcome.failed("browser_control", why, browser=app)
+    time.sleep(0.4)
+    view = screenview.look(budget_s=0.3, allow_ocr=False, max_elements=1)
+    shot = smartclick._shot(view)
+    lines = screentext.read(smartclick._window_image(view, shot)[0]) if shot else None
+    if not lines:
+        return outcome.failed("browser_control", "the page could not be read - look at it with screen_process")
+    return outcome.untrusted("web", "[only what is visible now; scroll for more]\n" + "\n".join(l.text for l in lines))
+
+
 def browser_control(
     parameters:    dict = None,
     response=None,
@@ -1545,20 +1729,25 @@ def browser_control(
                 else:
                     result = sess.run(sess.go_to(params.get("url", "")))
             except concurrent.futures.TimeoutError:
-                result = f"Browser action '{action}' timed out (60s)."
+                result = outcome.failed("browser_control", f"{action} took more than 60 seconds")
             except Exception as e:
-                result = f"Browser error ({action}): {e}"
+                result = outcome.failed("browser_control", f"{action}: {str(e)[:200]}")
             _log(player, result)
             return result
 
         if action == "search":
             base    = _SEARCH_ENGINES.get(params.get("engine", "google").lower(),
                                           _SEARCH_ENGINES["google"])
-            nav_url = base + params.get("query", "").replace(" ", "+")
+            nav_url = base + quote_plus(str(params.get("query") or ""))
         else:
             nav_url = params.get("url", "").strip()
 
-        result = _open_native(nav_url, browser)
+        if str(params.get("incognito", "")).lower() == "true":
+            result = _open_private(nav_url, browser)
+        elif action == "new_tab" and not nav_url and _OS == "Darwin":
+            result = _new_tab(browser)
+        else:
+            result = _open_native(nav_url, browser)
         # Remembered unless it outright FAILED. `unverified` is now the normal
         # answer for a native open - the browser does not report back - and
         # treating that as a problem would stop the automation session ever
@@ -1584,13 +1773,14 @@ def browser_control(
             _log(player, result)
             return result
 
-    # ── The user's own Chrome, when they connected it ────────────────────────
-    # Typing and reading happen on the page they are looking at, instead of in
-    # a second browser that is signed in to nothing.
+    # ── The page the user is looking at ──────────────────────────────────────
+    # Inside the connected Chrome when there is one, else in the browser window in
+    # front. "Scroll down" used to open a SECOND browser, signed in to nothing,
+    # scroll there, and keep every later page in it.
     if not params.get("selector") and not _registry.has(browser):
         from core import chromelink
+        result = None
         if chromelink.applies(browser or ""):
-            result = None
             if action in ("smart_type", "type"):
                 result = chromelink.type_into((params.get("description") or "").strip(),
                                               str(params.get("text") or ""),
@@ -1601,9 +1791,11 @@ def browser_control(
                 result = chromelink.press(str(params.get("key") or "Enter"))
             elif action in ("back", "forward", "reload"):
                 result = chromelink.history(action)
-            if result is not None:
-                _log(player, result)
-                return result
+        if result is None and _OS == "Darwin":
+            result = _on_front_page(action, params, browser)
+        if result is not None:
+            _log(player, result)
+            return result
 
     # ── Interactive actions (click/type/read…) ───────────────────────────────
     # These require a physically controllable browser; the automation window
@@ -1657,9 +1849,9 @@ def browser_control(
             result = _unknown_action(action)
 
     except concurrent.futures.TimeoutError:
-        result = f"Browser action '{action}' timed out (60s)."
+        result = outcome.failed("browser_control", f"{action} took more than 60 seconds")
     except Exception as e:
-        result = f"Browser error ({action}): {e}"
+        result = outcome.failed("browser_control", f"{action}: {str(e)[:200]}")
 
     _log(player, result)
     return result
@@ -1713,10 +1905,8 @@ TOOL = {
         "'click' with a 'selector' needs a CSS selector that is exactly right "
         "for that site's markup, which is not something to guess at; use it "
         "only when the selector is known. "
-        "For a job on a page that takes several steps - open a site, then find "
-        "and click something on it - call 'screen_agent' instead: it plans the "
-        "steps, calls this tool for each of them, and checks after every one "
-        "that it actually worked. "
+        "For a job on a page that takes several steps, do them one at a time with this "
+        "tool and check each result before the next. "
         "Read the status it returns. 'done' means it was confirmed - for an "
         "open, the url reported back is the page's OWN address, so if it "
         "differs from what was asked for the site redirected and the user "

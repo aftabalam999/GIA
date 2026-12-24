@@ -65,7 +65,9 @@ CLICK_SCAN_MAX_ELEMENTS = 2500
 # The longest side of a picture sent to a model. Enough to read a sidebar name,
 # small enough to answer in a few seconds.
 VISION_MAX_SIDE = 1600
-VISION_TIMEOUT_MS = 25_000
+VISION_TIMEOUT_MS = 12_000
+# One click with all its checks: the conversation waits for it.
+CLICK_LIMIT_S = 25.0
 
 # Match strength, best first. See _match_rank.
 EXACT, PREFIX, WORD, CONTAINS, TRUNCATED = 0, 1, 2, 3, 4
@@ -97,6 +99,7 @@ class _Ctx:
     button: str = "left"
     clicks: int = 1
     attempts: list = field(default_factory=list)
+    until: float = field(default_factory=lambda: time.monotonic() + CLICK_LIMIT_S)
 
 
 # ---------------------------------------------------------------------------
@@ -670,7 +673,7 @@ def click_named(target: str, *, within: str = "", role: str = "", app: str = "",
                 hint="screen recording permission may be missing")
 
         final = first
-        if first.hit is False and before is not None:
+        if first.hit is False and before is not None and time.monotonic() < ctx.until:
             # Missed: find it again visually, with the miss marked, once.
             fresh_view = _look()
             fresh = _shot(fresh_view) or before

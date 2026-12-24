@@ -172,32 +172,62 @@ def _user_profile() -> dict:
         pass
     return {}
 
-def _type(text: str, interval: float = 0.03) -> str:
-    _require_pyautogui()
-    time.sleep(0.3)
-    if not _keys.typeable(text):
-        # Hindi, accents and emoji have no key: typed, they vanished one by one
-        # and this still answered "Typed: ...".
-        return _clipboard_paste(text)
-    pyautogui.typewrite(text, interval=interval)
-    return f"Typed: {text[:60]}{'…' if len(text) > 60 else ''}"
+# Where Enter sends what was typed to somebody else.
+_ENTER_SENDS = ("slack", "whatsapp", "telegram", "signal", "discord", "teams", "messages", "messenger", "mail",
+                "outlook", "thunderbird", "skype", "zoom")
 
 
-def _smart_type(text: str, clear_first: bool = False) -> str:
-    _require_pyautogui()
+def _in_place(app: str) -> str:
+    """Have the right window in front for the keyboard -> "" or why not. Keys go to
+    whatever is in front, and right after the user spoke that is often GIA."""
+    from core import appidentity, screenact, screenview
+    if app:
+        if appidentity.fold(app) in appidentity.fold(screenview._foreground()[0]):
+            return ""
+        act = screenact.focus_app(app)
+        return "" if act.ok else f"{app} could not be brought to the front: {act.error}"
+    if screenact._self_has_keyboard():
+        if not screenact.step_aside():
+            return "GIA's own window has the keyboard - say which app to type in"
+        time.sleep(0.4)
+    return ""
+
+
+def _keys_sent(act, what: str) -> str:
+    """Keys were delivered. What they did is on the screen, not known here."""
+    from core import screenview
+    if not act.ok:
+        return outcome.failed("computer_control", act.error or "the keys could not be sent", wanted=what)
+    return outcome.unverified("computer_control", "the keys were sent; what they did has not been seen yet",
+                              sent=what, app=screenview._foreground()[0])
+
+
+def _type(text: str, app: str = "", clear_first: bool = False) -> str:
+    from core import screenact
+    if not text:
+        return outcome.failed("computer_control", "no text was given to type")
+    why = _in_place(app)
+    if why:
+        return outcome.failed("computer_control", why, wanted="type")
     if clear_first:
         _clear_field()
         time.sleep(0.1)
+    return _keys_sent(screenact.type_text(text), f"typed: {text[:60]}")
 
-    if (len(text) > 20 or not _keys.typeable(text)) and _require_pyperclip():
-        pyperclip.copy(text)
-        time.sleep(0.1)
-        paste_key = "command" if _get_os() == "mac" else "ctrl"
-        _keys.hotkey(paste_key, "v")
-        return f"Smart-typed (clipboard): {text[:60]}{'…' if len(text) > 60 else ''}"
 
-    pyautogui.typewrite(text, interval=0.04)
-    return f"Smart-typed: {text[:60]}{'…' if len(text) > 60 else ''}"
+def _press_keys(keys: str, app: str = "", confirmed: bool = False) -> str:
+    from core import screenact, screenview
+    why = _in_place(app)
+    if why:
+        return outcome.failed("computer_control", why, wanted=f"press {keys}")
+    front = screenview._foreground()[0]
+    if not confirmed and keys.lower().split("+")[-1].strip() in ("enter", "return") \
+            and any(name in front.lower() for name in _ENTER_SENDS):
+        from core import confirm
+        return confirm.request(key="enter_sends", title=f"Press Enter in {front}",
+                               detail="In this app Enter sends what is typed there.",
+                               run=lambda: _press_keys(keys, front, confirmed=True))
+    return _keys_sent(screenact.press(keys), f"pressed: {keys}")
 
 
 def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
@@ -207,18 +237,6 @@ def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
         return f"{'Double-c' if clicks == 2 else 'C'}licked ({x}, {y}) [{button}]"
     pyautogui.click(button=button, clicks=clicks)
     return f"Clicked at current position [{button}]"
-
-
-def _hotkey(*keys) -> str:
-    _require_pyautogui()
-    _keys.hotkey(*keys)
-    return f"Hotkey: {'+'.join(keys)}"
-
-
-def _press(key: str) -> str:
-    _require_pyautogui()
-    _keys.press(key)
-    return f"Pressed: {key}"
 
 
 def _scroll(direction: str = "down", amount: int = 3) -> str:
@@ -249,7 +267,7 @@ def _drag(x1: int, y1: int, x2: int, y2: int, duration: float = 0.5) -> str:
 def _clipboard_get() -> str:
     """Copy the selection, then read the clipboard. It only ever read it, so
     "copy this" answered with whatever had been copied before."""
-    _hotkey("cmd" if _get_os() == "mac" else "ctrl", "c")
+    _keys.hotkey("command" if _get_os() == "mac" else "ctrl", "c")
     time.sleep(0.25)
     if _require_pyperclip():
         return pyperclip.paste()
@@ -390,7 +408,7 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
             app=app_name,
         )
 
-    matches = appidentity.running(app_name)
+    matches = appidentity.closable(appidentity.running(app_name))
 
     if not matches:
         # Nothing, or nothing that is not us. Telling those two apart matters:
@@ -533,15 +551,16 @@ def computer_control(
         print(f"[ComputerControl] {action}")
 
     print(f"[ComputerControl] ▶ {action}  {params}")
+    app = str(params.get("app_name") or "").strip()
 
     try:
 
         if action == "type":
-            return _type(params.get("text", ""))
+            return _type(params.get("text", ""), app)
 
         if action == "smart_type":
-            return _smart_type(
-                params.get("text", ""),
+            return _type(
+                params.get("text", ""), app,
                 clear_first=str(params.get("clear_first", False)).lower() in ("true", "1", "yes"),
             )
 
@@ -581,11 +600,12 @@ def computer_control(
 
         if action == "hotkey":
             raw  = params.get("keys", "")
-            keys = [k.strip() for k in raw.split("+")] if isinstance(raw, str) else raw
-            return _hotkey(*keys)
+            return _press_keys(raw if isinstance(raw, str) else "+".join(map(str, raw)), app)
 
         if action == "press":
-            return _press(params.get("key", "enter"))
+            if not params.get("key"):
+                return outcome.failed("computer_control", "no key was given to press")
+            return _press_keys(str(params["key"]), app)
 
         if action == "scroll":
             return _scroll(
@@ -647,11 +667,11 @@ def computer_control(
                                    wanted="user_data", field=field)
             return value
 
-        return f"Unknown action: '{action}'"
+        return outcome.failed("computer_control", f"there is no action {action!r}")
 
     except Exception as e:
         print(f"[ComputerControl] ❌ {action}: {e}")
-        return f"computer_control '{action}' failed: {e}"
+        return outcome.failed("computer_control", f"{action}: {e}")
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────

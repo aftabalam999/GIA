@@ -130,9 +130,22 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
                 f"not available, so I have not done it.")
 
     with _lock:
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic(),
-                            report=report, on_cancel=on_cancel)
+        waiting = _pending if _pending and time.monotonic() - _pending.at <= TIMEOUT_SECONDS else None
+        if waiting is None:
+            mine = _pending = _Pending(key=key, title=title, detail=detail,
+                                       run=run, at=time.monotonic(),
+                                       report=report, on_cancel=on_cancel)
+    if waiting is not None:
+        # Taking its place without a word left the first one undone and its asker
+        # waiting, and a press meant for it would have confirmed this one.
+        _call(on_cancel)
+        return (f'status=ask action=confirm question="another confirmation is waiting on screen: {waiting.title}" -- '
+                f"NOTHING was done yet for {title!r}. The user has to press CONFIRM or CANCEL on that one first; then "
+                f"call this again.")
+
+    clock = threading.Timer(TIMEOUT_SECONDS, _expire, args=(mine,))
+    clock.daemon = True
+    clock.start()
 
     try:
         _show_cb(title, detail)
@@ -148,6 +161,26 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         f"Say ONE short sentence in the user's own language telling them you need "
         f"them to confirm it on the HUD before you do it. Do not claim it is done."
     )
+
+
+def _tell(p: "_Pending", result: str) -> None:
+    """How it ended, to whoever asked, or else to the assistant."""
+    if p.report is None and _report_cb is not None:
+        _call(_report_cb, p.title, result)
+
+
+def _expire(p: "_Pending") -> None:
+    """Nobody pressed anything: take the question off the screen, and say so."""
+    global _pending
+    with _lock:
+        if _pending is not p:
+            return
+        _pending = None
+    if _hide_cb:
+        _call(_hide_cb)
+    _log(f"SYS: Confirmation expired — {p.title}")
+    _call(p.on_cancel)
+    _tell(p, "status=failed reason=\"nobody confirmed it in time, so it was not done\"")
 
 
 def resolve(accepted: bool) -> None:
@@ -178,6 +211,8 @@ def resolve(accepted: bool) -> None:
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
         _call(p.on_cancel)
+        threading.Thread(target=_tell, daemon=True, name="confirm-cancelled", args=(
+            p, "status=cancelled reason=\"the user pressed CANCEL, so it was not done\"")).start()
         return
 
     def _worker():

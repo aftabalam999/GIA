@@ -63,6 +63,7 @@ from __future__ import annotations
 import os
 import platform as _platform
 import re
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -558,7 +559,21 @@ def step_aside() -> bool:
     """When the assistant's own window is in front (the user just spoke to
     it), bring the window the user was working in before to the front - the
     task is almost always about that one. The assistant's window is not
-    touched. True when another window came forward. Windows only."""
+    touched. True when another window came forward. Windows and macOS."""
+    if _OS == "mac":
+        try:
+            from core import appidentity, screenview
+            for _name, pid in appidentity.mac_used_order():
+                if pid and not screenview.is_own_pid(pid) and appidentity.mac_app_path(pid):
+                    subprocess.run(["open", appidentity.mac_app_path(pid)], capture_output=True, timeout=5)
+                    for _ in range(15):
+                        if appidentity.mac_frontmost()[1] == pid:
+                            return True
+                        time.sleep(0.2)
+                    return False
+        except Exception:
+            pass
+        return False
     if _OS != "windows":
         return False
     try:
@@ -1647,6 +1662,13 @@ def focus_app(name: str) -> Act:
         if not matches:
             return _fail("focus_app", f"nothing called {name!r} appears to be running",
                          target=name)
+        if _OS == "mac":
+            apps = appidentity.closable(matches)
+            if not apps:
+                return _fail("focus_app", f"{name!r} is not open", target=name)
+            why = appidentity.mac_show(apps[0])
+            return _fail("focus_app", why, target=name) if why else \
+                Act(ok=True, action="focus_app", target=name, detail="window raised and checked")
         on_screen = [w for w in screenview.front_windows(30)
                      if _wanted(name, w[1], w[2])]
         if not on_screen:

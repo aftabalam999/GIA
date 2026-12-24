@@ -108,6 +108,8 @@ def _walk(root: Path, limit: int = 20000):
             seen += 1
             if seen > limit:
                 return
+            if name in (".DS_Store", "Thumbs.db"):
+                continue
             path = Path(folder) / name
             if path.is_symlink() and not path.resolve().is_relative_to(root):
                 continue                    # a link that leads out of the project

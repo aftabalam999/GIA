@@ -1033,13 +1033,15 @@ def _detect_action(description: str) -> dict:
 
     # 3. Alias phrases.
     for action, phrases in _ALIASES.items():
-        if any(_normalise(p) == norm or p in low for p in phrases):
+        # Whole words: "lock" is in "open clock" and in "unlock the screen".
+        if any(_normalise(p) == norm or re.search(rf"(?<!\w){re.escape(p)}(?!\w)", low) for p in phrases):
             return {"action": action, "value": None}
 
     # 4. Fuzzy match on the action names — catches "fullscren", "volumeup".
     import difflib
     close = difflib.get_close_matches(norm, sorted(known), n=1, cutoff=0.72)
-    if close:
+    # "unlock the screen" is close to lock_screen in letters and its opposite.
+    if close and close[0].startswith("un") == norm.startswith("un"):
         return {"action": close[0], "value": None}
 
     # 5. Substring: "increase_the_brightness" contains "brightness".
@@ -1165,9 +1167,12 @@ def computer_settings(
             return outcome.failed("computer_settings",
                                   "no text was given to type", wanted=action)
         enter_after = str(params.get("press_enter", "false")).lower() in ("true", "1", "yes")
-        type_text(text, press_enter_after=enter_after)
-        return outcome.done("computer_settings", wanted=action,
-                            typed=text[:60])
+        from actions.computer_control import computer_control
+        app = params.get("app") or params.get("app_name") or ""
+        said = computer_control({"action": "type", "text": text, "app_name": app})
+        if enter_after and "status=failed" not in said:
+            said = computer_control({"action": "press", "key": "enter", "app_name": app})
+        return said
 
     if action == "press_key":
         key = str(value or params.get("key", "")).strip()
@@ -1175,10 +1180,14 @@ def computer_settings(
             return outcome.failed("computer_settings",
                                   "no key was given to press", wanted=action)
         times = max(1, min(20, _number(params.get("times")) or 1))
+        from actions.computer_control import computer_control
+        said = ""
         for _ in range(times):
-            press_key(key)
-        return outcome.done("computer_settings", wanted=action, key=key,
-                            times=times if times > 1 else None)
+            said = computer_control({"action": "press", "key": key,
+                                     "app_name": params.get("app") or params.get("app_name") or ""})
+            if "status=unverified" not in said:
+                break
+        return said
 
     if action in ("reload_n", "refresh_n", "reload_page_n"):
         try:
