@@ -261,6 +261,9 @@ class GiaUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+        if str(text).startswith(("ERR:", "NET:")):
+            from core import activity
+            activity.problem(str(text)[4:].strip())
 
     def wait_for_api_key(self):
         while not self._win._ready:

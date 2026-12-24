@@ -78,6 +78,7 @@ from memory.config_manager     import (
 )
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
+from core                      import activity as activity_log
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import audio_devices
@@ -572,7 +573,7 @@ _OPENS_A_WINDOW = {"open_app", "browser_control", "window_control", "computer_co
 _NO_LOOK_ACTIONS = {"wait", "copy", "screen_find", "user_data", "random_data",
                     "screenshot", "move"}
 # Tools that change nothing: the last picture of the screen is still true after them.
-_READ_ONLY_TOOLS = {"recall_memory", "system_status", "screen_process", "web_search",
+_READ_ONLY_TOOLS = {"recall_memory", "activity", "system_status", "screen_process", "web_search",
                     "weather_report", "flight_finder", "close_camera"}
 _LOOK_SETTLE_S = 1.0        # let the window draw before the picture is taken
 _VISION_STUCK_S = 20.0      # a look still "in flight" after this has failed
@@ -653,6 +654,7 @@ class GiaLive:
         self._interrupted          = False   # True while draining audio after user interrupt
         self._replying             = False   # a reply has begun and its turn is not complete
         self._audio_running        = set()   # which of microphone / speaker is running
+        self._heard_at             = 0.0     # when the user began the sentence being heard
         # Which engine is holding the conversation, and what it can do.
         # None means Gemini Live — the default and, unless somebody has gone to
         # the providers settings and chosen otherwise, always the case. Every
@@ -1133,6 +1135,7 @@ class GiaLive:
         exactly like a proactive check-in; Gemini phrases it naturally in the
         user's language. Silently a no-op when no session is connected.
         """
+        activity_log.later(instruction)
         loop = getattr(self, "_loop", None)
         if not loop or not self.session:
             return
@@ -1308,6 +1311,7 @@ class GiaLive:
             self.ui.write_log("SYS: I'm asleep — say 'Hey Jarvis' or tap WAKE NOW first.")
             return
         self._last_user_speech = time.monotonic()       # typing is talking too
+        activity_log.asked(text, how="typed")
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -1666,6 +1670,7 @@ class GiaLive:
 
         print(f"[GIA] 🔧 {name}  {args}")
         _t_tool = time.monotonic()
+        _undoable = set(undo_stack.numbers())
         self.ui.set_state("THINKING")
 
 
@@ -1683,6 +1688,8 @@ class GiaLive:
                     print(f"[Memory] ⚠️  save_memory failed: {e}")
             else:
                 saved = "NOT saved: a key and a value are both needed"
+            activity_log.did(name, args, "status=done" if saved == "ok" else outcome.failed(name, saved),
+                             time.monotonic() - _t_tool)
             if not self.ui.muted:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(
@@ -1887,6 +1894,8 @@ class GiaLive:
         if name not in _READ_ONLY_TOOLS:
             self._acted_since_look = True
             self._ledger.record(name, str(result))
+        activity_log.did(name, args, str(result), time.monotonic() - _t_tool,
+                         [n for n in undo_stack.numbers() if n not in _undoable])
 
         self._show_idle()
 
@@ -2227,6 +2236,7 @@ class GiaLive:
         self._vision_last_time = time.monotonic()
         self._acted_since_look = False
         self._ledger.looked()
+        activity_log.looked()
         print(f"[Vision] 👁  Checking the result of: {what[:120]}")
 
     async def _flush_pending_vision(self) -> bool:
@@ -2337,6 +2347,8 @@ class GiaLive:
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
+                                if not in_buf:
+                                    self._heard_at = time.time()
                                 in_buf.append(txt)
                                 self._last_user_speech = time.monotonic()
 
@@ -2349,6 +2361,7 @@ class GiaLive:
                             # flag and skip all further processing for that turn.
                             if self._interrupted:
                                 self._interrupted = False
+                                activity_log.asked(" ".join(in_buf), self._heard_at)
                                 if self._vision_close_pending:
                                     # Interrupted while answering from the camera:
                                     # without this it stayed on and sight stayed busy.
@@ -2364,6 +2377,7 @@ class GiaLive:
                             if full_in:
                                 self._last_out_logged = ""   # new exchange
                                 self.ui.write_log(f"You: {full_in}")
+                                activity_log.asked(full_in, self._heard_at)
                                 self._session_log.append(f"User: {full_in}")
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
@@ -2413,6 +2427,7 @@ class GiaLive:
                                     f"so this would have gone to the wrong window. See to that "
                                     f"first, then call this again")
                                 self._ledger.record(fc.name, held)
+                                activity_log.did(fc.name, dict(fc.args or {}), held, 0.0)
                                 fn_responses.append(types.FunctionResponse(
                                     id=fc.id, name=fc.name, response={"result": held}))
                                 continue
@@ -2909,6 +2924,7 @@ class GiaLive:
                         turn_complete=True,
                     )
                     self.ui.write_log(f"[Web]: {text}")
+                    activity_log.asked(text, how="phone")
                 else:
                     print(f"[Dashboard] Dropped command (no session): {text}")
                     await self._dashboard.broadcast({"type": "sys", "text":
@@ -3054,6 +3070,7 @@ class GiaLive:
         # rather than passed down through every action signature.
         def _confirmed(title: str, result: str) -> None:
             self._ledger.answered()
+            activity_log.answered(title, result)
             self.plugin_say(
                 f"The question on screen about '{title}' has been answered. What came of it: "
                 f"{outcome.brief(result)}\nTell the user in one short sentence, in their own language, what "
@@ -3451,6 +3468,7 @@ def _survive_window_errors() -> None:
             return
         import traceback
         print("[GIA] ⚠️  Error in the window (GIA goes on):")
+        activity_log.problem(f"Error in the window: {kind.__name__}: {value}")
         traceback.print_exception(kind, value, trace)
     sys.excepthook = hook
 

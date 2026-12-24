@@ -336,6 +336,19 @@ def _save_flag(key: str, value) -> None:
     _write_config(data)
 
 
+def get_activity_enabled() -> bool:
+    """Whether core/activity.py writes down what was asked and done."""
+    return bool(load_api_keys().get("activity_log_enabled", True))
+
+
+@_locked
+def save_activity_enabled(enabled: bool) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    data["activity_log_enabled"] = bool(enabled)
+    _write_config(data)
+
+
 def get_brief_enabled() -> bool:
     return load_api_keys().get("morning_brief_enabled", True)
 

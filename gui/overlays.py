@@ -43,6 +43,9 @@ from gui.theme import (
 from gui.style import hud_font, scroll_css
 
 
+_STARTED = time.time()                      # of this run of the app
+
+
 class SetupOverlay(QWidget):
     done = pyqtSignal(str, str)
 
@@ -1326,6 +1329,232 @@ class MemoryOverlay(_HudOverlay):
         QTimer.singleShot(0, self._rebuild)
 
 
+class ActivityOverlay(_HudOverlay):
+    """What was asked, what was done and whether it worked (core/activity.py), with
+    undo beside what can still be taken back.
+
+    Every line is plain text: it holds words from pages and apps."""
+
+    _OW = 620
+    _undone = pyqtSignal(str)               # from the thread the undo ran on
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from datetime import date
+        self._day, self._problems, self._sure = date.today(), False, False
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            ActivityOverlay {{
+                background: rgba(0, 6, 10, 246);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 0px;
+            }}
+        """)
+        self.setFixedWidth(self._OW)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(6)
+
+        hdr = QLabel("📋  ACTIVITY")
+        hdr.setFont(hud_font(12, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+        cap = QLabel("What you asked, what GIA did and whether it worked. Kept on this computer for two weeks. Your "
+                     "requests are kept as you said them. What GIA typed, sent or read is not in it, and passwords and "
+                     "keys are taken out.")
+        cap.setWordWrap(True)
+        cap.setFont(hud_font(7))
+        cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(cap)
+
+        top = QHBoxLayout(); top.setSpacing(6)
+        self._older = self._button("◂", lambda: self._go(1), 30)
+        self._newer = self._button("▸", lambda: self._go(-1), 30)
+        self._when = QLabel()
+        self._when.setFont(hud_font(9, QFont.Weight.Bold))
+        self._when.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        self._filter = self._button("PROBLEMS ONLY", self._toggle_filter)
+        for w in (self._older, self._when, self._newer):
+            top.addWidget(w)
+        top.addStretch()
+        top.addWidget(self._filter)
+        lay.addLayout(top)
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFixedHeight(380)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {C.BORDER}; background: transparent; }}")
+        lay.addWidget(self._scroll)
+
+        self._note = QLabel()
+        self._note.setTextFormat(Qt.TextFormat.PlainText)
+        self._note.setWordWrap(True)
+        self._note.setFont(hud_font(8))
+        self._note.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
+        lay.addWidget(self._note)
+
+        foot = QHBoxLayout(); foot.setSpacing(6)
+        self._copy_btn = self._button("COPY FOR SUPPORT", self._copy)
+        self._copy_btn.setToolTip("Copy this day with technical details, to paste where you get help. Look through it first.")
+        self._pause_btn = self._button("", self._pause)
+        self._clear_btn = self._button("DELETE ALL", self._clear)
+        for b in (self._copy_btn, self._pause_btn, self._clear_btn):
+            foot.addWidget(b)
+        foot.addStretch()
+        foot.addWidget(self._button("CLOSE", self.hide))
+        lay.addLayout(foot)
+        self._undone.connect(self._after_undo)
+        self.refresh()
+
+    def _button(self, text: str, slot, width: int = 0) -> QPushButton:
+        b = QPushButton(text)
+        b.setFixedHeight(26)
+        if width:
+            b.setFixedWidth(width)
+        b.setFont(hud_font(8))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 8px; }}
+            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+            QPushButton:disabled {{ color: {C.BORDER}; }}
+        """)
+        b.clicked.connect(lambda _=False: slot())
+        return b
+
+    # ── the list ─────────────────────────────────────────────────────────────
+    def _rows(self) -> list[dict]:
+        from core import activity
+        rows = activity.events(self._day)
+        return [e for e in rows if activity.went_wrong(e)] if self._problems else rows
+
+    def refresh(self) -> None:
+        from datetime import date, datetime
+        from core import activity, undo
+        days = sorted({*activity.days(), date.today()}, reverse=True)
+        if self._day not in days:
+            self._day = days[0]
+        at = days.index(self._day)
+        self._days = days
+        self._older.setEnabled(at < len(days) - 1)
+        self._newer.setEnabled(at > 0)
+        self._when.setText("TODAY" if self._day == date.today() else self._day.strftime("%a %d %b %Y"))
+        self._filter.setText("SHOW ALL" if self._problems else "PROBLEMS ONLY")
+        self._pause_btn.setText("PAUSE" if activity.enabled() else "START AGAIN")
+        self._clear_btn.setText("SURE? DELETE" if self._sure else "DELETE ALL")
+
+        rows, can = self._rows(), set(undo.numbers())
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(4)
+        if not rows:
+            lay.addWidget(self._line("Nothing went wrong on this day." if self._problems else
+                                     "Nothing yet." if activity.enabled() else "The log is paused.", C.TEXT_MED))
+        colours = {"done": C.GREEN, "said": C.GREEN, "failed": C.RED, "unverified": C.ACC2, "waiting": C.ACC2,
+                   "ask": C.ACC2, "started": C.ACC2}
+        for e in rows[-300:]:
+            when = datetime.fromtimestamp(e["t"]).strftime("%H:%M")
+            line = QHBoxLayout(); line.setSpacing(8)
+            if e.get("kind") == "asked":
+                line.addWidget(self._line(when, C.TEXT_DIM, 40))
+                line.addWidget(self._line(f"You: {e.get('what', '')}", C.PRI), 1)
+            else:
+                sign = activity.SIGNS.get(e.get("status", ""), "·")
+                line.addWidget(self._line(when, C.TEXT_DIM, 40))
+                line.addWidget(self._line(sign, colours.get(e.get("status", ""), C.TEXT_DIM), 14))
+                text = e.get("what", "") + (f"\n{activity.reason(e)}" if activity.reason(e) else "")
+                line.addWidget(self._line(text, C.TEXT), 1)
+                # Numbers start again with the app: only what this run did can match.
+                mine = [n for n in e.get("undo") or [] if n in can and e["t"] >= _STARTED]
+                if mine:
+                    line.addWidget(self._button("UNDO", lambda n=mine: self._undo(n), 56))
+            holder = QWidget()
+            holder.setLayout(line)
+            line.setContentsMargins(0, 0, 0, 0)
+            lay.addWidget(holder)
+        lay.addStretch()
+        self._scroll.setWidget(inner)
+        bar = self._scroll.verticalScrollBar()
+        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+
+    def _line(self, text: str, colour: str, width: int = 0) -> QLabel:
+        lbl = QLabel()
+        lbl.setTextFormat(Qt.TextFormat.PlainText)
+        lbl.setText(text)
+        lbl.setWordWrap(not width)
+        lbl.setFont(hud_font(8))
+        lbl.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        lbl.setStyleSheet(f"color: {colour}; background: transparent;")
+        if width:
+            lbl.setFixedWidth(width)
+        return lbl
+
+    def _go(self, step: int) -> None:
+        at = self._days.index(self._day) + step
+        if 0 <= at < len(self._days):
+            self._day = self._days[at]
+        self._later()
+
+    def _toggle_filter(self) -> None:
+        self._problems = not self._problems
+        self._later()
+
+    def _later(self) -> None:
+        # Not inside the click: the rebuild deletes the button that was pressed.
+        QTimer.singleShot(0, self.refresh)
+
+    # ── the buttons ──────────────────────────────────────────────────────────
+    def _undo(self, numbers: list[int]) -> None:
+        self._note.setText("Undoing…")
+
+        def work():                         # it may move files or wait for an app
+            from core import undo
+            said = " ".join(undo.undo_one(n) for n in reversed(numbers))
+            try:
+                self._undone.emit(said)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, daemon=True, name="activity-undo").start()
+
+    def _after_undo(self, said: str) -> None:
+        from core import activity
+        ok = "NOT undone" not in said
+        activity.did("undo", {}, "status=done" if ok else f'status=failed reason="{said[:200]}"', 0.0)
+        self._note.setText(said)
+        self._later()
+
+    def _copy(self) -> None:
+        from core import activity
+        rows = self._rows()
+        QApplication.clipboard().setText(f"GIA activity {self._day.isoformat()}\n" + activity.as_text(rows, technical=True))
+        self._note.setText(f"{len(rows)} lines copied. Look through them before you paste them anywhere.")
+
+    def _pause(self) -> None:
+        from core import activity
+        from memory.config_manager import save_activity_enabled
+        save_activity_enabled(not activity.enabled())
+        self._note.setText("The log goes on." if activity.enabled() else "Paused: nothing is written down until you start it.")
+        self._later()
+
+    def _clear(self) -> None:
+        if not self._sure:                  # the second press deletes
+            self._sure = True
+            QTimer.singleShot(4000, self._unsure)
+        else:
+            from core import activity
+            self._sure = False
+            self._note.setText(f"Deleted: {activity.clear()} day(s).")
+        self._later()
+
+    def _unsure(self) -> None:
+        if self._sure:
+            self._sure = False
+            self._clear_btn.setText("DELETE ALL")
+
+
 class _ScrollSafeCombo(QComboBox):
     """A dropdown that does not change when you scroll past it.
 
@@ -1980,5 +2209,5 @@ def _framed(cls):
 
 
 for _cls in (SetupOverlay, CustomizeOverlay, PluginManagerOverlay, ConfirmBanner,
-             AudioDeviceOverlay, MemoryOverlay, PluginSettingsOverlay, RemoteKeyOverlay):
+             AudioDeviceOverlay, MemoryOverlay, ActivityOverlay, PluginSettingsOverlay, RemoteKeyOverlay):
     _framed(_cls)
