@@ -56,6 +56,7 @@ at startup. The model picks the tool from what you say.
 | `routines` | Things GIA does on its own at a time, at startup or when you are idle |
 | `background_tasks` | Long work — research, reports — that runs while you keep talking |
 | `video_player` | Plays a video or shows a picture in the HUD, or plays it in your browser |
+| `activity` | What was asked and done on a day, and what failed ([more](#-activity-log)) |
 | `connected_apps` | GitHub, Notion, Jira, Gmail and more, through their own MCP servers ([how](#-connected-apps-mcp)) |
 | `projects` | Reads, searches, edits and opens files of your code projects; looks at git, and commits when you confirm |
 | `youtube_video` | Plays, summarises and looks up YouTube videos |
@@ -380,6 +381,21 @@ command.
 
 ---
 
+## 📋 Activity log
+
+**SETUP → ACTIVITY** shows what you asked, what GIA did and whether it worked, day by day, with
+an **UNDO** button beside what can still be taken back and a filter for problems only. You can also
+ask: "what did you do today?", "what went wrong?".
+
+It stays in `~/.gia/activity` on this computer and is deleted after two weeks. Your requests are
+kept as you said them. What GIA typed, sent or read is left out, and passwords, keys, codes and card
+numbers are removed. **COPY FOR SUPPORT** copies the day with technical details; look through it
+before you paste it anywhere. **PAUSE** and **DELETE ALL** are in the same panel.
+
+When you ask GIA about the log, the part it needs goes to the model you use, like any question.
+
+---
+
 ## 🔒 Your data
 
 | What | Where |
@@ -389,6 +405,7 @@ command.
 | What GIA remembers about you | `memory/long_term.json` |
 | Routines and quiet hours | `memory/routines.json` |
 | Sign-ins and keys of connected apps | `config/api_keys.json`, encrypted; the key is kept in a separate file (on Linux in the system's keyring when there is one) |
+| Activity log | `~/.gia/activity/`, two weeks |
 | Background tasks, checkpoints, saved pages | `memory/tasks/` |
 | Task reports | `reports/` |
 

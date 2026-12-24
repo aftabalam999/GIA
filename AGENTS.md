@@ -78,6 +78,8 @@ A tool's answer is what the assistant tells the user, so it must be true.
   file read back, the value read again, the window in front); `unverified` when
   it was asked for and cannot be read back; `failed` with the reason; `ask` when
   going on would be a guess. A call that did not raise proves nothing.
+- `core/activity.py` writes down every tool call. A new argument that holds somebody's
+  words belongs in its `_COUNTED`, never in `_SHOWN`.
 - Return nothing and the assistant is told "not confirmed", never "Done.".
 - Tools whose effect is on the screen are in `_LOOK_TOOLS` in `main.py`: when one
   answers `unverified`, the app attaches a screenshot and the model decides from it.

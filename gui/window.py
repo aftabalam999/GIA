@@ -76,6 +76,7 @@ from gui.overlays import (
     ClipboardPanel,
     ConfirmBanner,
     CustomizeOverlay,
+    ActivityOverlay,
     MemoryOverlay,
     PluginManagerOverlay,
     PluginSettingsOverlay,
@@ -1701,6 +1702,7 @@ class MainWindow(QMainWindow):
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
+        _btn("📋  ACTIVITY", self._open_activity)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
@@ -3003,10 +3005,10 @@ class MainWindow(QMainWindow):
 
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
-                    "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
+                    "AudioDeviceOverlay", "MemoryOverlay", "ActivityOverlay", "PluginSettingsOverlay",
                     "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
     # Not the ones whose worker threads report back to them (providers, audio
-    # test, plugin test): a signal into a panel being deleted ends the process.
+    # test, plugin test, undo): a signal into a panel being deleted ends the process.
     _FREED_WHEN_CLOSED = ("CustomizeOverlay", "PluginManagerOverlay", "MemoryOverlay",
                           "RemoteKeyOverlay")
 
@@ -3116,6 +3118,13 @@ class MainWindow(QMainWindow):
             self.on_audio_device_change()
 
     # ── Memory panel ─────────────────────────────────────────────────────────
+
+    def _open_activity(self):
+        old = getattr(self, "_activity_overlay", None)
+        if old is None:                     # one, kept: it is not freed when closed
+            self._activity_overlay = old = ActivityOverlay(parent=self.centralWidget())
+        old.refresh()
+        self._centre_overlay(old)
 
     def _open_memory_panel(self):
         ov = MemoryOverlay(parent=self.centralWidget())

@@ -35,6 +35,7 @@ COST
 
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from dataclasses import dataclass, field
@@ -46,10 +47,14 @@ from typing import Callable
 MAX_DEPTH = 10
 
 
+_numbers = itertools.count(1)
+
+
 @dataclass
 class _Entry:
     label:   str                    # human sentence, spoken back to the user
     undo:    Callable[[], str]      # returns a short result string
+    number:  int   = field(default_factory=lambda: next(_numbers))
     at:      float = field(default_factory=time.monotonic)
 
 
@@ -98,6 +103,25 @@ def history() -> list[str]:
         return [e.label for e in reversed(_stack)]
 
 
+def numbers() -> list[int]:
+    """What can still be undone, oldest first. The numbers grow and are never used
+    twice in one run of the app."""
+    with _lock:
+        return [e.number for e in _stack]
+
+
+def undo_one(number: int) -> str:
+    """Reverse one particular change, not necessarily the last. Each undo looks for
+    itself whether the world still is as it left it, and refuses otherwise."""
+    with _lock:
+        entry = next((e for e in _stack if e.number == number), None)
+        if entry is not None:
+            _stack.remove(entry)
+    if entry is None:
+        return "NOT undone: it was undone already, or is too long ago."
+    return _run(entry)
+
+
 def undo_last() -> str:
     """Reverse the most recent reversible operation.
 
@@ -111,6 +135,10 @@ def undo_last() -> str:
         return ("There is nothing to undo. I only track things I changed myself — "
                 "files I moved or wrote, and settings I adjusted.")
 
+    return _run(entry)
+
+
+def _run(entry: _Entry) -> str:
     try:
         detail = entry.undo() or ""
     except Exception as e:
