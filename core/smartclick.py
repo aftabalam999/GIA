@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from core import outcome
-from core.appidentity import fold
+from core.appidentity import fold, spoken
 
 # How long to wait for the screen to settle after a click before checking it.
 SETTLE_S = 2.5
@@ -151,18 +151,18 @@ def _shot(view) -> Optional[_Shot]:
 # Finding the target in the accessibility tree
 # ---------------------------------------------------------------------------
 def _match_rank(name: str, want: str) -> Optional[int]:
-    hay = fold(name)
+    hay, want = spoken(name), spoken(want)
     if not hay or not want:
         return None
     if hay == want:
         return EXACT
-    if hay.startswith(want):
+    if f"{hay} ".startswith(f"{want} "):
         return PREFIX
-    if want in hay.split() or f" {want}" in f" {hay}":
+    if f" {want} " in f" {hay} " or f" {want}" in f" {hay}":
         return WORD
     if len(want) >= 3 and want in hay:
         return CONTAINS
-    if len(hay) >= 4 and hay.rstrip(".…") and want.startswith(hay.rstrip(".…")):
+    if len(hay) >= 4 and str(name).rstrip().endswith(("...", "…")) and want.startswith(hay):
         return TRUNCATED
     return None
 
@@ -185,12 +185,14 @@ def _below_heading(el, heading) -> bool:
 
 def tree_candidates(view, target: str, *, role: str = "", within: str = "") -> list:
     """Elements the user may mean, best first, each as (rank, element)."""
-    want = fold(target)
+    want = spoken(target)
     if not want or not getattr(view, "elements", None):
         return []
     heading = None
     if within:
         heading = view.first(within)
+        if heading is None:
+            return []                   # not the same name somewhere else instead
     out = []
     for el in view.find(target, role=role, limit=40):
         if el.width < 2 or el.height < 2 or not el.enabled:
@@ -260,12 +262,11 @@ def _texts(view, shot: _Shot, want: str) -> list[_Text]:
 
 def text_candidates(ctx: _Ctx, view, shot: _Shot) -> list:
     """Places in the front window that show the name, best first, as (rank, text)."""
-    want = fold(ctx.target)
+    want = spoken(ctx.target)
     found = _texts(view, shot, ctx.target)
     if ctx.within and found:
         heads = sorted(_texts(view, shot, ctx.within), key=lambda t: (len(t.line), t.top))
-        if heads:
-            found = [t for t in found if t.top > heads[0].top and _below_heading(t, heads[0])]
+        found = [t for t in found if t.top > heads[0].top and _below_heading(t, heads[0])] if heads else []
     out = []
     for t in found:
         rank = _match_rank(t.line, want)
@@ -319,15 +320,15 @@ def _text_confirms(ctx: _Ctx, view, before: _Shot, after: _Shot, again: Optional
     was, now = screentext.read(a), screentext.read(b)
     if was is None or now is None:
         return ""
-    had = {fold(l.text) for l in was}
+    had = {spoken(l.text) for l in was}
 
     def moves(l) -> bool:
         box = (int(l.left * a.width), int(l.top * a.height), int(l.right * a.width) + 1,
                int(l.bottom * a.height) + 1)
         return _look_alike(a.crop(box), idle.crop(box)) > 0.02
 
-    new = [l.text for l in now if len(fold(l.text)) > 2 and fold(l.text) not in had and not moves(l)]
-    named = [t for t in new if fold(ctx.target) in fold(t)]
+    new = [l.text for l in now if len(spoken(l.text)) > 2 and spoken(l.text) not in had and not moves(l)]
+    named = [t for t in new if spoken(ctx.target) in spoken(t)]
     if len(new) >= 2 or named:
         return f"the window now shows: {', '.join((named + new)[:3])[:120]}"
     return ""
@@ -494,9 +495,9 @@ def vision_choose(ctx: _Ctx, shot: _Shot, rivals: list):
 # ---------------------------------------------------------------------------
 def _tree_confirms(ctx: _Ctx, before, after) -> str:
     """A sign from the tree alone that the click did what was asked, or ''."""
-    want = fold(ctx.target)
+    want = spoken(ctx.target)
     try:
-        if want and want in fold(after.title or "") and want not in fold(before.title or ""):
+        if want and want in spoken(after.title or "") and want not in spoken(before.title or ""):
             return f"the window title now reads '{after.title}'"
         for _rank, el in tree_candidates(after, ctx.target, within=ctx.within)[:5]:
             if el.selected or el.focused:
@@ -576,7 +577,7 @@ def _attempt(ctx: _Ctx, view, before_shot: Optional[_Shot], *, via: str,
 
 
 def click_named(target: str, *, within: str = "", role: str = "", app: str = "",
-                button: str = "left", clicks: int = 1) -> str:
+                button: str = "left", clicks: int = 1, confirmed: bool = False) -> str:
     """Click what the user named, check it, and say what happened. Never raises."""
     action = "click"
     target = (target or "").strip()
@@ -586,13 +587,23 @@ def click_named(target: str, *, within: str = "", role: str = "", app: str = "",
         # A page in Chrome, when the user connected it: by name, inside the page.
         # It needs no permission to move the mouse, so it comes before asking.
         from core import chromelink, screenact
-        if button != "right" and chromelink.applies(app):
+        if button != "right" and not confirmed and chromelink.applies(app):
             said = chromelink.click(target, within=(within or "").strip(), clicks=clicks)
             if said is not None:
                 return said
         ok, why = screenact.available()
         if not ok:
             return outcome.failed(action, why)
+        if button != "right" and not confirmed and chromelink.ask_first(target):
+            # "Send", "Pay now", "Delete": the same question in every app.
+            from core import confirm
+            if confirm.pending_title():
+                return outcome.ask(action, "another confirmation is waiting on screen - the user answers that first")
+            seen = _look()
+            return confirm.request(
+                key="screen_click", title=f"Click '{target[:60]}'", detail=f"In {app or seen.app}: {seen.title[:120]}",
+                run=lambda: click_named(target, within=within, role=role, app=app or ("" if seen.source == "self" else
+                                        seen.app), clicks=clicks, confirmed=True))
 
         ctx = _Ctx(target=target, within=(within or "").strip(), role=role,
                    button="right" if button == "right" else "left",

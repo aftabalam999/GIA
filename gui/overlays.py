@@ -708,18 +708,34 @@ class ConfirmBanner(_HudOverlay):
         hdr.setStyleSheet(f"color: {C.ACC}; background: transparent;")
         lay.addWidget(hdr)
 
-        ttl = QLabel(title)
+        # Plain text, both: these lines hold words from outside (a page's button, a
+        # mail to be sent), and as rich text they could hide what is approved.
+        ttl = QLabel()
+        ttl.setTextFormat(Qt.TextFormat.PlainText)
+        ttl.setText(title)
         ttl.setWordWrap(True)
         ttl.setFont(hud_font(10, QFont.Weight.Bold))
         ttl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         lay.addWidget(ttl)
 
         if detail:
-            dtl = QLabel(detail)
+            dtl = QLabel()
+            dtl.setTextFormat(Qt.TextFormat.PlainText)
+            dtl.setText(detail)
             dtl.setWordWrap(True)
             dtl.setFont(hud_font(8))
             dtl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            lay.addWidget(dtl)
+            dtl.setFixedWidth(self._OW - 56)
+            high = dtl.heightForWidth(self._OW - 56)
+            if high <= 240:
+                lay.addWidget(dtl)
+            else:                       # all of it can be read, and the buttons stay in view
+                box = QScrollArea()
+                box.setWidget(dtl)
+                box.setFixedHeight(240)
+                box.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                box.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+                lay.addWidget(box)
 
         row = QHBoxLayout(); row.setSpacing(8)
 

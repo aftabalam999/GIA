@@ -31,13 +31,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core import outcome
-from core.appidentity import fold
-from core.mcpclient import McpError, McpTimeout, Server
+from core import nodetools, outcome
+from core.appidentity import fold, spoken
+from core.mcpclient import McpError, McpLost, McpTimeout, Server
 
 PACKAGE = "chrome-devtools-mcp"
 VERSION = "1.17.0"                      # pinned: an update is a decision, not a surprise
-HOME = Path.home() / ".gia" / "mcp"
 SETTINGS_PAGE = "chrome://inspect/#remote-debugging"
 _FLAGS = ["--no-usage-statistics", "--no-performance-crux", "--no-javascript-evaluation",
           "--no-file-navigations", "--no-category-performance", "--no-category-network",
@@ -50,9 +49,18 @@ _CLICKABLE = {"link", "button", "tab", "menuitem", "menuitemcheckbox", "menuitem
 _FIELDS = {"textbox", "searchbox", "combobox", "spinbutton"}
 _NEVER_TYPED = re.compile(r"passwor|passcode|\bpin\b|\botp\b|one.?time|verification code|card number|"
                           r"\bcvv\b|\bcvc\b|security code|पासवर्ड|ओटीपी", re.IGNORECASE)
-_ASK_FIRST = re.compile(r"\b(buy|pay|purchase|place (your )?order|checkout|donate|transfer|send|post|publish|"
-                        r"tweet|reply|delete|remove|discard|erase|unsubscribe|deactivate|sign out|log out)\b|"
-                        r"खरीदें|भुगतान|भेजें|हटाएं|मिटाएं", re.IGNORECASE)
+_ASK_FIRST = re.compile(r"\b(buy|pay|purchase|place (your |the )?order|order now|submit|checkout|check out|donate|transfer|"
+                        r"send|post|publish|tweet|delete|remove|discard|erase|subscribe|unsubscribe|deactivate|confirm|"
+                        r"book now|reserve|invite|share|sign out|log ?out)\b|"
+                        r"खरीदें|भुगतान|भेजें|भेजो|हटाएं|हटाएँ|मिटाएं|मिटाएँ|साझा", re.IGNORECASE)
+_LOOKS_UP = re.compile(r"search|find|filter|look ?up|address|url|query|city|खोज|ढूंढ", re.IGNORECASE)
+
+
+def ask_first(name: str, role: str = "button") -> bool:
+    """Does pressing this reach other people, cost money or destroy something?
+    A long line is a headline or a sentence that happens to hold such a word."""
+    return bool(_ASK_FIRST.search(name or "")) and (role in ("button", "menuitem") or len(name.split()) <= 5)
+
 
 _lock = threading.RLock()
 _server: Server | None = None
@@ -79,27 +87,16 @@ def allowed_in_chrome() -> bool:
         return False
 
 
-def _tool(name: str) -> str:
-    """node or npm, also where an app not started from a terminal does not look."""
-    places = os.pathsep.join([os.environ.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin"])
-    return shutil.which(name, path=places) or ""
-
-
-def _script() -> Path:
-    return HOME / "node_modules" / PACKAGE / "out/Default/gen/src/bin/chrome-devtools-mcp.js"
+def _script() -> Path | None:
+    return nodetools.script(PACKAGE, PACKAGE)
 
 
 def _installed() -> bool:
-    try:
-        import json
-        about = json.loads((HOME / "node_modules" / PACKAGE / "package.json").read_text(encoding="utf-8"))
-        return about.get("version") == VERSION and _script().exists()
-    except (OSError, ValueError):
-        return False
+    return nodetools.installed(PACKAGE, VERSION)
 
 
 def available() -> bool:
-    return _installed() and bool(_tool("node")) and allowed_in_chrome()
+    return _installed() and bool(nodetools.tool("node")) and allowed_in_chrome()
 
 
 def applies(app: str = "") -> bool:
@@ -113,7 +110,7 @@ def applies(app: str = "") -> bool:
     from core import appidentity
     own = appidentity.own_pids()
     front = next((name for name, pid in appidentity.mac_used_order() if pid not in own), "")
-    return fold(front) == "google chrome"
+    return fold(front) == "googlechrome"
 
 
 # ── switching it on ──────────────────────────────────────────────────────────
@@ -122,22 +119,9 @@ def connect() -> str:
     """Set it up as far as a program may, and say what is left for the user."""
     global _quiet_until
     _quiet_until = 0.0
-    node, npm = _tool("node"), _tool("npm")
-    if not node or not npm:
-        return outcome.failed("connect_chrome", "Node.js is needed for this (version 20.19 or newer) - "
-                              "the user can install it from nodejs.org")
-    if not _installed():
-        HOME.mkdir(parents=True, exist_ok=True)
-        try:
-            env = {**os.environ, "PATH": os.pathsep.join([str(Path(node).parent), os.environ.get("PATH", "")])}
-            r = subprocess.run([npm, "install", "--prefix", str(HOME), "--ignore-scripts", "--no-audit",
-                                "--no-fund", f"{PACKAGE}@{VERSION}"], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=90, env=env)
-            why = (r.stderr or r.stdout).strip()[-200:]
-        except Exception as e:
-            why = str(e)
-        if not _installed():
-            return outcome.failed("connect_chrome", f"the connection could not be installed: {why}")
+    why = nodetools.install(PACKAGE, VERSION)
+    if why:
+        return outcome.failed("connect_chrome", why)
     if not allowed_in_chrome():
         _open_settings_page()
         return outcome.ask("connect_chrome", "a Chrome page is open with the box 'Allow remote debugging "
@@ -175,7 +159,7 @@ def _plain(e: Exception) -> str:
 
 
 def _command() -> list:
-    return [_tool("node"), str(_script()), "--auto-connect", *_FLAGS]
+    return [nodetools.tool("node"), str(_script()), "--auto-connect", *_FLAGS]
 
 
 def _call(tool: str, timeout: float = 12.0, **arguments) -> str:
@@ -271,7 +255,7 @@ def _snapshot(page: Page) -> list[Node]:
 def _section(nodes: list[Node], within: str) -> list[Node]:
     """The nodes under a heading, or inside a named part of the page."""
     from core.smartclick import WORD, _match_rank
-    want = fold(within)
+    want = spoken(within)
     named = [(r, i) for i, n in enumerate(nodes)
              if n.name and n.role not in _CLICKABLE and (r := _match_rank(n.name, want)) is not None and r <= WORD]
     if not named:
@@ -295,7 +279,7 @@ def _section(nodes: list[Node], within: str) -> list[Node]:
 def _find(nodes: list[Node], target: str, within: str = "", roles: set | None = None) -> list[Node]:
     """What the user may mean: all the equally good matches, best kind first."""
     from core.smartclick import CONTAINS, _match_rank
-    want = fold(target)
+    want = spoken(target)
     if within:
         nodes = _section(nodes, within)
     ranked = []
@@ -363,13 +347,35 @@ def _guard(fn):
     return held
 
 
+def _after(what: str, e: Exception, **facts) -> str:
+    """For anything that goes wrong once the page has been touched. Never "not
+    mine" and never "not done": either would have it done a second time."""
+    text = _plain(e)
+    if "dialog" in text.lower():
+        return outcome.unverified(what, "it was done, and the page now shows a question of its own that the user has "
+                                  f"to answer in Chrome ({text[:140]})", **facts)
+    return outcome.unverified(what, f"it was done, but Chrome did not say what came of it ({text[:140]}). Do not repeat it "
+                              "before looking at the page", **facts)
+
+
+def _pressed(node: Node) -> Node:
+    """The button or link these words are in: the thing that will react."""
+    if node.role in _CLICKABLE:
+        return node
+    return next((p for p in reversed(node.parents) if p.role in _CLICKABLE), node)
+
+
 @_guard
-def click(target: str, within: str = "", clicks: int = 1, confirmed: bool = False) -> str | None:
+def click(target: str, within: str = "", clicks: int = 1) -> str | None:
     """Click what is called `target` on the page in front, and check it."""
     page = _current()
     if page is None:
         return None
     nodes = _snapshot(page)
+    if within and not _section(nodes, within):
+        if not _find(nodes, target):
+            return None
+        return outcome.failed("click", f"there is no part called '{within}' on this page", target=target)
     found = _find(nodes, target, within)
     if not found:
         return None                     # the browser's own buttons, a picture, a canvas
@@ -378,27 +384,62 @@ def click(target: str, within: str = "", clicks: int = 1, confirmed: bool = Fals
         return question
     if node.disabled:
         return outcome.failed("click", f"'{node.name}' is there but switched off on the page", page=page.title)
-    if node.role in ("button", "menuitem") and _ASK_FIRST.search(node.name) and not confirmed:
-        from core import confirm
-        return confirm.request(
-            key="chrome_click", title=f"Click '{node.name[:60]}'", detail=f"On {page.title[:80]}",
-            run=lambda: click(target, within, clicks, confirmed=True)
-            or "It was NOT clicked: the page could not be reached any more.")
+    thing = _pressed(node)
+    if ask_first(node.name, thing.role) or ask_first(thing.name, thing.role):
+        return _confirmed("Click", node.name or thing.name, page, node, lambda: _click(page, nodes, node, clicks))
+    return _click(page, nodes, node, clicks)
 
+
+def _confirmed(verb: str, name: str, page: Page, node: Node | None, act) -> str:
+    """Ask on screen, and on yes act on THIS page and THIS element or not at all:
+    the page can have become another one while the question was open."""
+    from core import confirm
+    if confirm.pending_title():
+        return outcome.ask("chrome", "another confirmation is waiting on screen - the user answers that first")
+
+    def run() -> str:
+        try:
+            now = next((p for p in _pages() if p.id == page.id), None)
+            same = now is not None and now.url == page.url
+            if same and node is not None:
+                same = any(n.uid == node.uid and n.name == node.name and n.role == node.role for n in _snapshot(now))
+        except Exception as e:
+            return f"It was NOT done: the page could not be reached ({_plain(e)})."
+        if not same:
+            return "It was NOT done: the page has changed since the question was asked."
+        try:
+            return act()
+        except Exception as e:          # act() answers for itself once it has touched the page
+            return f"It was NOT done: {_plain(e)}."
+
+    return confirm.request(key="chrome", title=f"{verb} '{name[:60]}'", detail=f"{page.title[:120]}\n{page.url[:200]}",
+                           run=run)
+
+
+def _click(page: Page, nodes: list[Node], node: Node, clicks: int) -> str:
     # A page can change by itself (a clock, an advert): that is not the click.
     # What moves while nothing is clicked is left out, and so are plain numbers.
+    facts = dict(target=node.name[:80], role=node.role, via="Chrome")
     was = {_still(n) for n in nodes}
     time.sleep(0.25)
     moving = {_still(n) for n in _snapshot(page)} ^ was
     before_pages = {p.id: p for p in _pages()}
+    if page.id not in before_pages:
+        return outcome.failed("click", "that tab is gone", **facts)
     extra = {"dblClick": True} if clicks == 2 else {}
     try:
         _call("click", pageId=page.id, uid=node.uid, **extra)
-    except McpTimeout:
-        raise
+    except McpLost as e:
+        return _after("click", e, **facts)
     except McpError as e:
-        return outcome.failed("click", f"the page did not take the click: {_plain(e)}", target=node.name)
-    facts = dict(target=node.name[:80], role=node.role, via="Chrome")
+        return outcome.failed("click", f"the page did not take the click: {_plain(e)}", **facts)
+    try:
+        return _result(page, before_pages, nodes, node, was, moving, facts)
+    except Exception as e:
+        return _after("click", e, **facts)
+
+
+def _result(page: Page, before_pages: dict, nodes: list[Node], node: Node, was: set, moving: set, facts: dict) -> str:
     deadline = time.monotonic() + CHECK_S
     while True:
         time.sleep(0.25)
@@ -445,21 +486,46 @@ def type_into(name: str, text: str, enter: bool = False) -> str | None:
     if _NEVER_TYPED.search(box.name):
         return outcome.failed("type", f"'{box.name}' is for a password or payment detail, which the user "
                               f"types themselves")
-    _call("fill", pageId=page.id, uid=box.uid, value=text)
-    now = next((n for n in _snapshot(page) if n.uid == box.uid), None)
-    holds = now is not None and fold(text)[:60] in fold(now.attrs + " " + now.name)
+    try:
+        _call("fill", pageId=page.id, uid=box.uid, value=text)
+        now = next((n for n in _snapshot(page) if n.uid == box.uid), None)
+    except McpLost as e:
+        return _after("type", e, field=box.name)
+    except McpError as e:
+        return outcome.failed("type", f"the field did not take it: {_plain(e)}", field=box.name)
+    holds = now is not None and spoken(text)[:60] in spoken(now.attrs + " " + now.name)
     if enter:
-        before = page.url, page.title
-        _call("press_key", pageId=page.id, key="Enter")
-        time.sleep(1.0)
-        after = next((p for p in _pages() if p.id == page.id), None)
-        if after and (after.url, after.title) != before:
-            return outcome.done("type", field=box.name, text=text[:60], url=after.url,
-                                verified=f"the page is now '{after.title[:80]}'")
-        return outcome.unverified("type", "it was typed and Enter pressed; the page did not change", field=box.name)
+        return _enter(page, box, f"Enter in '{box.name[:40] or 'the field'}': {text[:120]}", field=box.name, text=text[:60])
     if holds:
         return outcome.done("type", field=box.name, text=text[:60], verified="the field holds it")
     return outcome.unverified("type", "it was typed, but the field does not show it", field=box.name)
+
+
+def _enter(page: Page, box: Node | None, what: str, **facts) -> str:
+    """Press Enter. In a search field that looks something up; in any other field
+    it may send what is in it, so that is asked first."""
+    def act() -> str:
+        return _key(page, "Enter", **facts)
+    if box is None or box.role == "searchbox" or _LOOKS_UP.search(box.name):
+        return act()
+    return _confirmed("Press", what, page, box, act)
+
+
+def _key(page: Page, key: str, **facts) -> str:
+    was = [_still(n) for n in _snapshot(page)]
+    try:
+        _call("press_key", pageId=page.id, key=key)
+        time.sleep(0.8)
+        now = next((p for p in _pages() if p.id == page.id), None)
+        if now is None:
+            return outcome.done("press", key=key, verified="that tab closed", **facts)
+        if (now.url, now.title) != (page.url, page.title):
+            return outcome.done("press", key=key, verified=f"the page is now '{now.title[:80]}'", url=now.url, **facts)
+        if [_still(n) for n in _snapshot(now)] != was:
+            return outcome.done("press", key=key, verified="the page reacted", **facts)
+    except Exception as e:
+        return _after("press", e, key=key, **facts)
+    return outcome.unverified("press", "the key was pressed; the page did not change", key=key, **facts)
 
 
 @_guard
@@ -483,18 +549,15 @@ def press(key: str) -> str | None:
     page = _current()
     if page is None:
         return None
-    was = [_still(n) for n in _snapshot(page)]
-    try:
-        _call("press_key", pageId=page.id, key=key)
-    except McpTimeout:
-        raise
-    except McpError as e:
-        return outcome.failed("press", _plain(e), key=key)
-    time.sleep(0.6)
-    now = next((p for p in _pages() if p.id == page.id), None)
-    if now is None or (now.url, now.title) != (page.url, page.title) or [_still(n) for n in _snapshot(now)] != was:
-        return outcome.done("press", key=key, verified="the page reacted")
-    return outcome.unverified("press", "the key was pressed; the page did not change", key=key)
+    if spoken(key).split()[-1:] in (["enter"], ["return"], ["space"]):
+        # What it does depends on where the cursor is.
+        at = next((n for n in reversed(_snapshot(page)) if re.search(r"\bfocused\b", n.attrs)
+                   and n.role != "rootwebarea"), None)
+        if at is not None and at.role in _FIELDS and "space" not in key.lower():
+            return _enter(page, at, f"{key} in '{at.name[:60] or 'the field'}'", field=at.name)
+        if at is not None and ask_first(at.name, at.role):
+            return _confirmed("Press", at.name, page, at, lambda: _key(page, key))
+    return _key(page, key)
 
 
 @_guard
@@ -504,10 +567,11 @@ def history(step: str) -> str | None:
     if page is None:
         return None
     try:
-        _call("navigate_page", timeout=20, pageId=page.id, type=step)
-    except McpTimeout:
-        raise
-    except McpError as e:
-        return outcome.failed("browser_control", _plain(e), wanted=step)
-    now = next((p for p in _pages() if p.id == page.id), page)
+        said = _call("navigate_page", timeout=20, pageId=page.id, type=step)
+        now = next((p for p in _pages() if p.id == page.id), None)
+    except Exception as e:
+        return _after("browser_control", e, wanted=step)
+    if "unable to" in said.lower()[:300] or now is None or (step != "reload" and now.url == page.url):
+        return outcome.failed("browser_control", f"there is no page to go {step} to" if step != "reload" else
+                              "the page did not load again", wanted=step)
     return outcome.done("browser_control", wanted=step, title=now.title, url=now.url, verified=True)

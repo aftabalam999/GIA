@@ -162,7 +162,7 @@ class GiaUI:
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
         handlers running in executor threads, so it goes through a signal."""
-        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
+        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:6000])
 
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""

@@ -56,6 +56,8 @@ at startup. The model picks the tool from what you say.
 | `routines` | Things GIA does on its own at a time, at startup or when you are idle |
 | `background_tasks` | Long work — research, reports — that runs while you keep talking |
 | `video_player` | Plays a video or shows a picture in the HUD, or plays it in your browser |
+| `connected_apps` | GitHub, Notion, Jira, Gmail and more, through their own MCP servers ([how](#-connected-apps-mcp)) |
+| `projects` | Reads, searches, edits and opens files of your code projects; looks at git, and commits when you confirm |
 | `youtube_video` | Plays, summarises and looks up YouTube videos |
 | `flight_finder` | Opens Google Flights for your trip in your browser and reads the options from the screen |
 | `game_updater` | Installs, updates and schedules Steam and Epic games |
@@ -309,7 +311,9 @@ GIA/
 │   ├── screenact.py     # Clicks, keys and typing on real elements
 │   ├── smartclick.py    # Click by name, then verify on screen
 │   ├── chromelink.py    # The user's own Chrome, through MCP
-│   ├── mcpclient.py     # A small MCP client (stdio)
+│   ├── mcpclient.py     # A small MCP client (local programs and web services)
+│   ├── mcpauth.py       # Sign-in for them, in the user's browser
+│   ├── connections.py   # The apps GIA can connect to
 │   ├── appidentity.py   # Matching spoken app names to running programs
 │   ├── tasks/           # Background task engine, research method, task tools
 │   ├── routines/        # Routine store, rules and scheduler
@@ -346,6 +350,36 @@ passwords, card numbers or codes. Untick the box to end it.
 
 ---
 
+## 🧩 Connected apps (MCP)
+
+GIA can use your apps directly, through the makers' own MCP servers, instead of through the
+screen. Say **"connect GitHub"**, **"connect Notion"**, or **"which apps are connected?"**
+
+| App | What you do once |
+|---|---|
+| GitHub | Nothing, if you are signed in with the GitHub CLI (`gh auth login`) |
+| Notion, Linear, Jira / Confluence, ClickUp, Todoist, Canva, Sentry, Vercel, Supabase (read only) | Sign in on the page that opens in your browser |
+| Xcode (Mac) | Open your project in Xcode and allow external agents in its settings, under Intelligence |
+| Gmail, Google Drive, Google Calendar | Create a Google Cloud OAuth client (Desktop app) and paste its id and secret |
+| Slack | Paste the user token of a Slack app registered in your workspace. Without it, Slack works through its window as before |
+| MongoDB (read only) | Paste the connection string |
+
+Keys are pasted in **SETUP → PLUGIN SETTINGS → Connected apps** and stored encrypted.
+
+**Reading runs at once. Anything that changes something - a comment, an issue, a mail - waits for
+CONFIRM on the screen,** with the app, the action and what will be sent.
+
+**Your code projects** need no connection: "what's in U project?", "find TIMEOUT in NeuGo",
+"change it to 60", "open that file in VS Code", "what did I change?", "commit it". Files are
+reached through the official MCP filesystem server, one project folder at a time, with a backup
+before every change. GIA never pushes.
+
+Not possible today: WhatsApp has no official MCP server for personal accounts, and VS Code has
+none that other programs can steer it with, so GIA uses their windows and VS Code's own `code`
+command.
+
+---
+
 ## 🔒 Your data
 
 | What | Where |
@@ -354,6 +388,7 @@ passwords, card numbers or codes. Untick the box to end it.
 | Dashboard certificate and private key | `config/certs/` |
 | What GIA remembers about you | `memory/long_term.json` |
 | Routines and quiet hours | `memory/routines.json` |
+| Sign-ins and keys of connected apps | `config/api_keys.json`, encrypted; the key is kept in a separate file (on Linux in the system's keyring when there is one) |
 | Background tasks, checkpoints, saved pages | `memory/tasks/` |
 | Task reports | `reports/` |
 
