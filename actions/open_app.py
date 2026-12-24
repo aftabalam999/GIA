@@ -333,6 +333,18 @@ def _confirm(spoken: str, before: set[int], timeout: float):
     return None
 
 
+def _window_came(spoken: str, seconds: float = 5.0) -> bool:
+    """macOS: has the app that started put a window on the screen?"""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        for m in appidentity.closable(appidentity.running(spoken, include_self=True)):
+            if appidentity.mac_has_window(m.pid):
+                appidentity._mac_settled(m.pid)
+                return True
+        time.sleep(0.3)
+    return False
+
+
 def _diagnose(spoken: str, requested: bool) -> str:
     """Why an app did not come up, from what can actually be checked."""
     running = appidentity.running(spoken, include_self=True)
@@ -348,7 +360,7 @@ def _diagnose(spoken: str, requested: bool) -> str:
             why += f" (macOS said: {_last_mac_error})"
         if near:
             why += f"; the closest installed programs are: {', '.join(near)}"
-        return f"{spoken} could not be started - {why}"
+        return f"{spoken} could not be started - {why}. If it is a website, open it with browser_control"
     return (f"{spoken} was started but no window appeared within "
             f"{int(_LAUNCH_TIMEOUT + _RETRY_TIMEOUT)} seconds, even after a "
             f"second try - it may have crashed on start or be stuck loading")
@@ -394,6 +406,13 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
                     break
             shown = _confirm(spoken, before, _RETRY_TIMEOUT)
 
+        if shown is not None and _SYSTEM == "Darwin" and not _window_came(spoken):
+            trouble = (f"{shown} is running, but no window of it is on the screen - it may live in the menu bar, or "
+                       f"still be loading")
+            _log(player, f"{get_assistant_name()}: {trouble}")
+            if not hand.give(outcome.unverified("open_app", trouble, app=spoken)):
+                _say(player, f"Tell the user, in one short sentence in their own language: {trouble}")
+            return
         if shown is not None:
             _log(player, f"{get_assistant_name()}: {shown} is open.")
             if hand.give(outcome.done("open_app", app=spoken, opened=shown, verified=True)):
@@ -715,7 +734,7 @@ def open_app(parameters=None, response=None, player=None,
             raised = None
         if raised is not None and raised.ok:
             _log(player, f"{get_assistant_name()}: {listed.name} brought to the front.")
-            return _then_screen_agent(outcome.done(
+            return (outcome.done(
                 "open_app", app=spoken, matched=listed.name,
                 already_running=True, focused=True, verified=True))
     existing = appidentity.running(spoken, include_self=True)
@@ -757,10 +776,21 @@ def open_app(parameters=None, response=None, player=None,
         # running Store app, and that is the path that ends up serving them.
         # macOS checks each raise (_front_or_not_mac), so try fewer there:
         # helper processes share the name and none of them has the window.
-        for candidate in existing[:3 if _SYSTEM == "Darwin" else 8]:
+        if _SYSTEM == "Darwin":
+            apps = appidentity.closable(existing)
+            if apps:
+                why = appidentity.mac_show(apps[0])
+                if not why:
+                    _log(player, f"{get_assistant_name()}: {apps[0].label} brought to the front.")
+                    return outcome.done("open_app", app=spoken, matched=apps[0].label, already_running=True,
+                                        window_on_screen=True, verified=True)
+                if "no window" in why:
+                    return outcome.unverified("open_app", why, app=spoken, matched=apps[0].label)
+            existing = []
+        for candidate in existing[:8]:
             if appidentity.focus(candidate) and _front_or_not_mac(spoken):
                 _log(player, f"{get_assistant_name()}: {candidate.label} brought to the front.")
-                return _then_screen_agent(outcome.done(
+                return (outcome.done(
                     "open_app", app=spoken, matched=candidate.label,
                     already_running=True, focused=True, verified=True,
                 ))
@@ -798,13 +828,13 @@ def open_app(parameters=None, response=None, player=None,
     # the answer is a fact. A slow one is still reported when it is known.
     result = hand.wait(_ANSWER_WAIT)
     if result is not None:
-        return _then_screen_agent(result) if result.startswith("status=done") else result
+        return result
 
     # Facts, not a sentence. Handing the model a finished English sentence is
     # an invitation to repeat it verbatim — whatsapp_call.py has the receipt:
     # a request made in Turkish came back in English, padded with an offer
     # nobody had made. The model writes the sentence, in the user's language.
-    return _then_screen_agent(outcome.started("open_app", app=spoken))
+    return outcome.started("open_app", app=spoken)
 
 
 def _front_or_not_mac(spoken: str) -> bool:
@@ -837,22 +867,6 @@ def _startable(name: str) -> bool:
     return not installed_apps.catalog() or installed_apps.find(name) is not None
 
 
-def _then_screen_agent(result: str) -> str:
-    """In the product, what comes after an open. "Open Blender and add a
-    cylinder" went here, Blender opened, and the turn ended with nothing added
-    (beta 2026-10-12); the work inside a program is the screen agent's."""
-    try:
-        from core import edition
-        if not edition.is_product():
-            return result
-    except Exception:
-        return result
-    return (f"{result} -- If the user asked only to open it, say it is opening. If they "
-            f"asked for ANYTHING more in it (add, make, change, find, show how...), call "
-            f"screen_agent NOW, in this same turn, with the whole task: it waits for the "
-            f"program, looks at the screen and keeps going until the task is done.")
-
-
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "open_app",
@@ -866,13 +880,10 @@ TOOL = {
               "alone; opening the browser here first launches it twice. To CLOSE "
               "an app use computer_control with action='close_app'."),
     "description": (
-        "Opens an application on this computer — and only that. Use it when "
-        "the user wants a program opened and nothing more. When they also want "
-        "something DONE in it after it opens (add a cube in Blender, make a "
-        "playlist, change a setting, show them how to do something there), that "
-        "is NOT this tool: call screen_agent once with the whole request — it "
-        "opens the program itself and then does the rest by looking at the "
-        "screen. Put the application's name in 'app_name' exactly as the user "
+        "Opens an application on this computer. When the user also wants something "
+        "DONE in it, open it first, and when it is open go on with "
+        "computer_control: click_on for what is written on the screen, type for "
+        "text, one step at a time, checking each. Put the application's name in 'app_name' exactly as the user "
         "said it. To open a FILE or FOLDER in a program (a project in VS Code, a "
         "document in Word), give it in 'path' - never click through Open "
         "dialogs for that. "
@@ -887,8 +898,8 @@ TOOL = {
         "alone - it opens the browser itself. Calling open_app for the browser "
         "first and browser_control after it launches the browser TWICE, the "
         "second copy on a different profile, which is what puts a 'Who's using "
-        "Chrome?' picker on the screen. Use this tool only when the user wants "
-        "the application and nothing in it."
+        "Chrome?' picker on the screen. Use this tool only for a program, "
+        "never for a site."
     ),
     "parameters": {
         "type": "OBJECT",

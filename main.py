@@ -561,13 +561,13 @@ TOOL_DECLARATIONS.append(taskplan.DECLARATION)
 # what was sent and nothing about what happened.
 _LOOK_TOOLS = {"open_app", "browser_control", "computer_control", "computer_settings",
                "window_control", "desktop_control", "send_message", "youtube_video", "flight_finder",
-               "video_player", "game_updater"}
+               "video_player", "game_updater", "projects"}
 _LOOK_IF_SAID = {"computer_control", "youtube_video", "desktop_control"}
 # They act on whatever window is in front, so they must not run in the same breath
 # as a step that did not bring the right one there: "open Notes" failing and
 # "type this" going ahead types it into somebody's chat.
 _NEEDS_THE_WINDOW = {"computer_control", "computer_settings", "send_message"}
-_OPENS_A_WINDOW = {"open_app", "browser_control", "window_control", "computer_control"}
+_OPENS_A_WINDOW = {"open_app", "browser_control", "window_control", "computer_control", "projects"}
 # computer_control actions that only read or wait: nothing to look at.
 _NO_LOOK_ACTIONS = {"wait", "copy", "screen_find", "user_data", "random_data",
                     "screenshot", "move"}
@@ -2420,7 +2420,7 @@ class GiaLive:
                             fn_responses.append(fr)
                             if fc.name in _OPENS_A_WINDOW and taskplan.status_of(
                                     str((fr.response or {}).get("result", ""))) in (
-                                    "failed", "unverified", "started", "ask"):
+                                    "failed", "unverified", "started", "ask", "waiting"):
                                 not_there = fc.name
                         await self._attach_evidence(list(zip(calls, fn_responses)))
                         await self.session.send_tool_response(
@@ -3052,10 +3052,13 @@ class GiaLive:
         # The confirmation gate is useless without a way to ask, and a memory
         # trim is invisible without a way to say so. Both are bound once here
         # rather than passed down through every action signature.
-        confirm_gate.set_reporter(lambda title, result: self.plugin_say(
-            f"The user pressed CONFIRM for '{title}' and it has run. Its result: "
-            f"{result[:300]}. Tell them in one short sentence, in their own language, what "
-            f"that result shows. If it is not confirmed, say so; do not call it done."))
+        def _confirmed(title: str, result: str) -> None:
+            self._ledger.answered()
+            self.plugin_say(
+                f"The question on screen about '{title}' has been answered. What came of it: "
+                f"{outcome.brief(result)}\nTell the user in one short sentence, in their own language, what "
+                f"that shows. If it is not confirmed or did not happen, say so; do not call it done.")
+        confirm_gate.set_reporter(_confirmed)
         confirm_gate.bind(
             show = self.ui.show_confirm,
             hide = self.ui.hide_confirm,

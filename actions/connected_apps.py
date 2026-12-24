@@ -1,10 +1,35 @@
 """actions/connected_apps.py - one tool for every app in core/connections.py."""
 import json
+import threading
 
 from core import connections, outcome
+from core.handover import Handover
+
+
+WAIT_S = 8.0
 
 
 def connected_apps(parameters: dict, player=None, **_ignored) -> str:
+    """Answer in time, or answer "started" and tell the result when it is there: a
+    service can take a minute, and the conversation stands still meanwhile."""
+    say = getattr(player, "request_say", None)
+    if not callable(say):
+        return _work(parameters, player)
+    hand = Handover()
+    what = f"{(parameters or {}).get('app') or ''} {(parameters or {}).get('tool') or (parameters or {}).get('action') or ''}"
+
+    def run() -> None:
+        result = _work(parameters, player)
+        if not hand.give(result):
+            say(f"{what.strip()} has answered: {outcome.brief(result, 6000)}\nGo on with what the user asked, or tell "
+                f"them in one or two short sentences, in their language.")
+
+    threading.Thread(target=run, daemon=True, name="connected-app").start()
+    return hand.wait(WAIT_S) or outcome.started("connected_apps", wanted=what.strip(), note="it takes longer; the answer "
+                                                "comes by itself")
+
+
+def _work(parameters: dict, player) -> str:
     p = parameters or {}
     action = str(p.get("action") or "list").strip().lower()
     if action == "list":

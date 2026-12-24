@@ -329,20 +329,25 @@ def _mac_do(action: str, app: str) -> tuple[bool, str]:
     proc = f"(first process whose unix id is {pid})"
 
     if action == "focus":
-        subprocess.run(["open", "-a", name], capture_output=True, timeout=10)
-        for _ in range(15):
-            if appidentity.mac_frontmost()[1] == pid:
-                return True, "brought to the front"
-            time.sleep(0.2)
-        return False, f"{name} did not come to the front"
+        why = appidentity.mac_show(appidentity.Match(pid=pid, name=name, score=100, is_self=False))
+        return (False, why) if why else (True, "brought to the front")
 
     if action == "restore" and pid in _MAC_BEFORE:
         # Maximised or snapped from here: back to the size it had.
-        x, y, w, h = _MAC_BEFORE.pop(pid)
+        x, y, w, h = _MAC_BEFORE[pid]
         ok, said = _mac_ask(
             f'tell application "System Events" to tell {proc}\nset w to window 1\n'
-            f'set size of w to {{{w}, {h}}}\nset position of w to {{{x}, {y}}}\nend tell')
-        return ok, "back to the size it had" if ok else said
+            f'set value of attribute "AXMinimized" of w to false\ndelay 0.6\n'
+            f'set size of w to {{{w}, {h}}}\nset position of w to {{{x}, {y}}}\ndelay 0.3\n'
+            f'return ((value of attribute "AXMinimized" of w) as text) & "," & (item 1 of (size of w)) & "," '
+            f'& (item 2 of (size of w))\nend tell')
+        if not ok:
+            return False, said
+        got = said.replace(" ", "").split(",")
+        if got[0] != "false" or len(got) != 3 or abs(float(got[1]) - w) > 40 or abs(float(got[2]) - h) > 40:
+            return False, f"{name}'s window did not go back to its size (it is now {said})"
+        _MAC_BEFORE.pop(pid, None)
+        return True, "back to the size it had"
 
     if action == "restore":
         ok, said = _mac_ask(f'tell application "System Events" to tell {proc}\n'
@@ -440,7 +445,9 @@ def _close_others(keep: list[str]) -> str:
     if _OS not in ("Windows", "Darwin"):
         return outcome.failed("window_control", "closing everything else is not supported on this system")
     from core import appidentity, confirm, screenview
-    folded = [appidentity.fold(k) for k in keep if str(k).strip()]
+    # By every name an app goes by: "VS Code" is Visual Studio Code.
+    folded = {str(k): appidentity.spelling_variants(str(k)) for k in keep if str(k).strip()}
+    kept: set[str] = set()
     own = appidentity.own_pids()
     apps: dict[str, str] = {}
     rows = ([{"pid": pid, "process": name} for name, pid in _mac_apps()] if _OS == "Darwin"
@@ -450,17 +457,28 @@ def _close_others(keep: list[str]) -> str:
             continue                           # the assistant, and what it runs in
         name = _label(row)
         names = appidentity.fold(f"{row.get('product', '')} {row.get('process', '')}")
-        if any(k and k in names for k in folded):
+        mine = [k for k, ways in folded.items() if any(w and (w in names or appidentity.fold(name) in w) for w in ways)]
+        if mine:
+            kept.update(mine)
             continue
         apps.setdefault(appidentity.fold(name), name)
+    unknown = [k for k in folded if k not in kept]
+    if unknown and apps:
+        return outcome.ask("window_control", f"no open app is called {', '.join(unknown)} - which of these should stay "
+                           f"open: {', '.join(sorted(apps.values()))}?")
     if not apps:
         return outcome.done("window_control", closed="nothing - no other apps are open")
     listed = ", ".join(sorted(apps.values()))
 
     def run() -> str:
         from actions.computer_control import _close_app
-        results = [f"{n}: {_close_app(n)[:80]}" for n in sorted(apps.values())]
-        return "; ".join(results)
+        said = {n: _close_app(n) for n in sorted(apps.values())}
+        still = [n for n, r in said.items() if "status=done" not in r]
+        closed = [n for n in said if n not in still]
+        if still:
+            return outcome.unverified("window_control", f"these are STILL open, perhaps asking to save: {', '.join(still)}",
+                                      closed=", ".join(closed) or "none")
+        return outcome.done("window_control", closed=", ".join(closed), verified=True)
 
     return confirm.request(key="close_others", title=f"Close {len(apps)} apps",
                            detail=f"{listed} (kept: {', '.join(keep) or 'nothing'})", run=run)

@@ -250,6 +250,20 @@ _WRAP_RE = re.compile(r"<<<UNTRUSTED source=[^>]*>>>\n?(.*?)\n?<<<END UNTRUSTED>
                       re.S)
 
 
+def brief(result: str, limit: int = 700) -> str:
+    """Shorter, with the marks around somebody else's words still in pairs: cut
+    through the middle, what came after was read as part of them."""
+    text = str(result or "")
+    if len(text) <= limit:
+        return text
+    head, mark, rest = text.partition("<<<UNTRUSTED")
+    if not mark:
+        return text[:limit] + " ...[cut]"
+    kind, _, inside = rest.partition(">>>")
+    inside = inside.rpartition("<<<END UNTRUSTED>>>")[0] or inside
+    return f"{head[:limit]}{mark}{kind}>>>{inside[:max(80, limit - len(head))]} ...[cut]\n<<<END UNTRUSTED>>>"
+
+
 def unwrap(text: str) -> str:
     """The content inside an untrusted wrapper, for showing to a PERSON.
 

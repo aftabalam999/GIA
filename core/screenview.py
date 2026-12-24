@@ -940,13 +940,17 @@ def _foreground_windows() -> tuple[str, str, int, Any]:
 
 
 def _foreground_mac() -> tuple[str, str, int, Any]:
-    from AppKit import NSWorkspace
-
-    app = NSWorkspace.sharedWorkspace().frontmostApplication()
-    if app is None:
-        return "", "", 0, None
-    name = str(app.localizedName() or "")
-    pid = int(app.processIdentifier())
+    # Asked of the system each time. NSWorkspace only learns of a switch when this
+    # program's event loop has turned: right after "open Slack" it still named the
+    # app from before, and the click was looked for there.
+    from core import appidentity
+    name, pid = appidentity.mac_frontmost()
+    if not pid:
+        from AppKit import NSWorkspace
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if app is None:
+            return "", "", 0, None
+        name, pid = str(app.localizedName() or ""), int(app.processIdentifier())
     # The window title comes from the AX tree, which the backend below reads
     # anyway. Asking for it twice would mean two round trips into another
     # process for one string.
@@ -3001,20 +3005,6 @@ def pid_at(x: int, y: int) -> int:
         pid = wintypes.DWORD()
         if root:
             user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
-        return int(pid.value)
-    except Exception:
-        return 0
-
-
-def foreground_pid() -> int:
-    if _OS != "windows":
-        return 0
-    try:
-        import ctypes
-        from ctypes import wintypes
-        user32 = ctypes.WinDLL("user32")
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
         return int(pid.value)
     except Exception:
         return 0

@@ -602,6 +602,117 @@ def mac_bundle_name(exe: str | None) -> str:
     return m.group(1)
 
 
+def _plain_name(name: str) -> str:
+    """Without the invisible marks some names begin with (WhatsApp's does)."""
+    return "".join(c for c in name if unicodedata.category(c) != "Cf").strip()
+
+
+def mac_app_kind(pid: int) -> int:
+    """0 an app with windows and a Dock icon, 1 one in the menu bar only, 2 or -1
+    something that is no app to the user: a helper, a service, a command."""
+    try:
+        from AppKit import NSRunningApplication
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+        return int(app.activationPolicy()) if app is not None else -1
+    except Exception:
+        return -1
+
+
+def mac_app_path(pid: int) -> str:
+    """The .app this process belongs to, or "". The system is asked first: an app
+    that updated itself while running has no program file at its old place."""
+    try:
+        from AppKit import NSRunningApplication
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+        url = app.bundleURL() if app is not None else None
+        if url is not None and str(url.path()).endswith(".app"):
+            return str(url.path())
+    except Exception:
+        pass
+    try:
+        exe = psutil.Process(int(pid)).exe()
+    except Exception:
+        return ""
+    return exe[:exe.index(".app/") + 4] if ".app/" in exe else ""
+
+
+def _mac_windows_of(pid: int) -> list:
+    from core import screenview
+    return [rect for owner, rect in screenview._quartz_windows()
+            if owner == pid and rect[2] > 100 and rect[3] > 60]
+
+
+def mac_has_window(pid: int) -> bool:
+    """Is a window of this app on the screen now? An app can be in front with none:
+    its last window was closed, or is in the Dock."""
+    try:
+        return bool(_mac_windows_of(pid))
+    except Exception:
+        return True                     # nobody could say; do not claim there is none
+
+
+def _mac_settled(pid: int, seconds: float = 2.5) -> bool:
+    """Wait until its window stands still ON the screen -> does it? One on another
+    desktop slides in for most of a second, and a click aimed at it meanwhile lands
+    beside it."""
+    try:
+        from core import screenview
+        screens = screenview.monitors()
+        deadline, last, since = time.monotonic() + seconds, None, time.monotonic()
+        while time.monotonic() < deadline:
+            now = _mac_windows_of(pid)
+            if now != last:
+                last, since = now, time.monotonic()
+            here = any(s["left"] <= x + w / 2 <= s["left"] + s["width"] and s["top"] <= y + h / 2 <= s["top"] + s["height"]
+                       for x, y, w, h in now for s in screens)
+            if here and time.monotonic() - since > 0.25:
+                return True
+            time.sleep(0.05)
+        return False
+    except Exception:
+        return True
+
+
+def mac_show(match: "Match", seconds: float = 4.0) -> str:
+    """Bring a running app AND a window of it onto the screen -> "" or why not.
+
+    Opened again the way a click on its Dock icon does it: that also brings back
+    a window from the Dock, or a new one when the last was closed. Only being
+    made the front app leaves the screen as it was, except for the menu bar."""
+    path = mac_app_path(match.pid)
+    if not path:
+        return "it is not an app with windows"
+    try:
+        r = subprocess.run(["open", path], capture_output=True, text=True, timeout=10)
+        if r.returncode != 0:
+            return (r.stderr or "macOS refused").strip()[:160]
+    except Exception as exc:
+        return str(exc)[:160]
+    deadline = time.monotonic() + seconds
+    front = False
+    while time.monotonic() < deadline:
+        front = mac_frontmost()[1] == match.pid
+        if front and mac_has_window(match.pid):
+            if _mac_settled(match.pid) and mac_frontmost()[1] == match.pid:
+                return ""
+            now = mac_frontmost()
+            if now[1] != match.pid:
+                return f"it came to the front, and then {now[0] or 'something else'} was brought in front of it again"
+        time.sleep(0.2)
+    return ("it is running and in front, but shows no window" if front else
+            "it was asked to come to the front and did not")
+
+
+def closable(matches: list["Match"]) -> list["Match"]:
+    """Of these, what may be closed when an APP was named. On a Mac a name also
+    matches the system's own services ("Contacts" and contactsd, "Docker Desktop"
+    and the Dock), and those were ended instead of the app that was not running."""
+    if _OS != "Darwin":
+        return matches
+    return [m for m in matches if (kind := mac_app_kind(m.pid)) == 0 or (
+        kind == 1 and m.score >= _EXACT and not mac_app_path(m.pid).startswith("/System/"))]
+
+
 def mac_frontmost() -> tuple[str, int]:
     """(name, pid) of the application in front on a Mac; ("", 0) if unknown.
     `lsappinfo` ships with macOS and needs no Accessibility permission."""
@@ -616,7 +727,7 @@ def mac_frontmost() -> tuple[str, int]:
                               text=True, timeout=3).stdout or ""
         name = re.search(r'^"([^"]*)"', info.strip())
         pid = re.search(r"\bpid\s*=\s*(\d+)", info)
-        return (name.group(1) if name else ""), (int(pid.group(1)) if pid else 0)
+        return (_plain_name(name.group(1)) if name else ""), (int(pid.group(1)) if pid else 0)
     except Exception:
         return "", 0
 
@@ -635,7 +746,7 @@ def mac_used_order() -> list[tuple[str, int]]:
             info = subprocess.run(["lsappinfo", "info", "-only", "pid", asn],
                                   capture_output=True, text=True, timeout=3).stdout or ""
             pid = re.search(r"\bpid\"?\s*=\s*(\d+)", info)
-            out.append((name, int(pid.group(1)) if pid else 0))
+            out.append((_plain_name(name), int(pid.group(1)) if pid else 0))
         return out
     except Exception:
         return []
@@ -935,10 +1046,13 @@ def _mac_quit(pid: int) -> int:
         return 0
     try:
         from AppKit import NSBundle, NSRunningApplication
-        exe = psutil.Process(pid).exe()
-        if ".app/" not in exe:
+        own = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid))
+        if own is not None and own.activationPolicy() in (0, 1):
+            return 1 if own.terminate() else 0
+        path = mac_app_path(pid)        # a helper: the app it works for
+        if not path:
             return 0
-        bundle = NSBundle.bundleWithPath_(exe[:exe.index(".app/") + 4])
+        bundle = NSBundle.bundleWithPath_(path)
         ident = bundle.bundleIdentifier() if bundle is not None else None
         apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(ident) if ident else []
         return sum(1 for app in apps if app.terminate())
@@ -1052,6 +1166,8 @@ def focus(match: "Match", verify: bool = True) -> bool:
             return False
 
     if _OS == "Darwin":
+        if mac_app_path(match.pid):
+            return not mac_show(match)
         try:
             r = subprocess.run(
                 ["osascript", "-e",
